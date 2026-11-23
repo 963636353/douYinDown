@@ -21,6 +21,7 @@ class LoginTab(QWidget):
     """Page for managing platform login and cookies."""
 
     status_message = pyqtSignal(str)
+    scan_ready = pyqtSignal(str)
     login_done = pyqtSignal(object)
 
     def __init__(self, parent, platform, status_callback):
@@ -32,6 +33,7 @@ class LoginTab(QWidget):
         self._last_login_message = ''
 
         self.status_message.connect(status_callback)
+        self.scan_ready.connect(self._show_scan_status)
         self.login_done.connect(self._login_done)
 
         self._build_ui()
@@ -81,10 +83,9 @@ class LoginTab(QWidget):
         hint_layout.addWidget(StrongBodyLabel('使用说明', hint_card))
         hints = (
             '1. 点击“浏览器扫码登录”按钮\n'
-            '2. 浏览器窗口将自动打开并跳转到抖音登录页\n'
+            '2. 软件会用本机 Edge 或 Chrome 打开抖音登录页\n'
             '3. 使用抖音 App 扫描二维码\n'
-            '4. 登录成功后 Cookie 将自动保存，窗口自动关闭\n\n'
-            '提示: 首次使用需要安装 Chrome 或 Edge 浏览器'
+            '4. 登录成功后 Cookie 将自动保存，窗口自动关闭'
         )
         hint_text = BodyLabel(hints, hint_card)
         hint_text.setWordWrap(True)
@@ -103,6 +104,9 @@ class LoginTab(QWidget):
     def _set_status(self, text, color):
         self.status_value.setText(text)
         self.status_value.setStyleSheet(f'color: {color};')
+
+    def _show_scan_status(self, prompt):
+        self._set_status(prompt, '#005FB8')
 
     def _refresh_status(self):
         if not self.platform:
@@ -149,7 +153,7 @@ class LoginTab(QWidget):
                 self.status_message.emit(message)
 
             try:
-                result = perform_browser_login(self.platform, _emit_status)
+                result = perform_browser_login(self.platform, _emit_status, on_scan_ready=self.scan_ready.emit)
             except Exception as exc:
                 result = None
                 _emit_status(f'[!] 登录线程异常: {exc}')
@@ -168,16 +172,16 @@ class LoginTab(QWidget):
         self.login_btn.setText('浏览器扫码登录')
         if result:
             self._cookies = result
-            self._set_status('已登录', '#107C10')
-            self.status_message.emit(f'[OK] 登录成功，已获取 {len(result)} 个 cookie')
-            self._show_message('登录成功', f'已获取 {len(result)} 个 cookie')
+            self._set_status('已保存登录信息', '#107C10')
+            self.status_message.emit('[OK] 登录成功，登录信息已保存')
+            self._show_message('登录成功', '登录信息已保存，可以开始解析视频。')
         else:
             self._set_status('登录失败', '#C42B1C')
             self.status_message.emit('[!] 登录失败')
             detail = last_message or '浏览器未能启动或未取得登录 Cookie'
             self._show_message(
                 '登录失败',
-                f'{detail}\n\n请确认已安装 Chrome 或 Edge；详细日志见 logs/app.log。',
+                f'{detail}\n\n详细日志见 logs/app.log。',
             )
 
     def _do_clear_cookies(self):

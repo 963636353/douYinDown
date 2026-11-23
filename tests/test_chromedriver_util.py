@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from core import browser_login, chromedriver_util
+from core import chromedriver_util
 
 
 def json_response(data):
@@ -41,20 +41,6 @@ class ChromeDriverVersionTest(unittest.TestCase):
                 driver = chromedriver_util._download_chromedriver('154.0.8037.98', cache)
             self.assertEqual(b'test-driver', Path(driver).read_bytes())
             self.assertIn('/154.0.8037.92/', fetch.call_args.args[0].full_url)
-
-    def test_undetected_fallback_requests_installed_major_instead_of_latest(self):
-        with (
-            patch.object(browser_login, 'HAS_SELENIUM', True),
-            patch.object(browser_login, 'find_chrome_executable', return_value='chrome.exe'),
-            patch.object(browser_login, 'ensure_chromedriver', return_value=None),
-            patch.object(browser_login, '_get_chrome_version', return_value='154.0.8037.98'),
-            patch.object(browser_login.uc, 'ChromeOptions'),
-            patch.object(browser_login.uc, 'Chrome') as launch,
-            patch.object(browser_login, '_run_selenium_login', return_value={}),
-        ):
-            browser_login._login_undetected(None, None)
-        self.assertEqual(154, launch.call_args.kwargs['version_main'])
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -56,13 +56,15 @@ def _make_cookie(c, platform_name, now):
     if not domain.startswith('.'):
         domain = '.' + domain
     expires = int(c.get('expiry') or c.get('expires') or now + 86400 * 30)
+    if expires == -1:
+        expires = None  # Playwright marks session cookies with -1.
     return Cookie(
         version=0, name=c['name'], value=c['value'],
         port=None, port_specified=False,
         domain=domain, domain_specified=True, domain_initial_dot=domain.startswith('.'),
         path=c.get('path', '/'), path_specified=True,
         secure=c.get('secure', False),
-        expires=expires, discard=False,
+        expires=expires, discard=expires is None,
         comment=None, comment_url=None,
         rest={'HttpOnly': c.get('httpOnly', '')},
         rfc2109=False,

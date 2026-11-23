@@ -101,7 +101,7 @@ try {
     }
 
     Write-Step 'Checking client dependencies'
-    & $Python -c "import importlib.util, sys; names = ['f2', 'PyQt5', 'qfluentwidgets', 'requests', 'selenium', 'undetected_chromedriver']; missing = [name for name in names if importlib.util.find_spec(name) is None]; print('Missing modules: ' + ', '.join(missing) if missing else 'Client dependencies found'); sys.exit(bool(missing))"
+    & $Python -c "import importlib.util, sys; names = ['f2', 'PyQt5', 'qfluentwidgets', 'requests', 'playwright']; missing = [name for name in names if importlib.util.find_spec(name) is None]; print('Missing modules: ' + ', '.join(missing) if missing else 'Client dependencies found'); sys.exit(bool(missing))"
     if ($LASTEXITCODE -ne 0) {
         throw "Client dependencies are missing. Run: & '$Python' -m pip install -r requirements.txt"
     }
@@ -148,9 +148,6 @@ try {
         --windowed `
         --name $AppName `
         --exclude-module pytest `
-        --collect-all selenium `
-        --hidden-import selenium.webdriver.edge.webdriver `
-        --hidden-import selenium.webdriver.edge.service `
         --collect-data f2 `
         "$Root\main.py"
     if ($LASTEXITCODE -ne 0) {

@@ -22,7 +22,7 @@
 - 图形界面：基于 `PyQt-Fluent-Widgets`，左侧导航包含下载、登录、设置、说明和问题反馈。说明页展示版本号、作者微信、电脑身份及教程入口。
 - 问题反馈：可选择问题或建议、填写描述和选填微信、添加截图。点击提交时自动附带过滤凭据后的近期诊断日志，后台发送至反馈服务；成功弹出提示，失败保留内容并提示失败原因和作者微信。
 - 使用权限：后台登记电脑身份并校验使用期限，到期后点击下载或失败重试才显示单个窗口选套餐和扫码付款；付费授权确认后自动继续下载，体验期间不显示授权入口或收费信息。
-- 浏览器扫码登录：依次尝试 Chrome（`undetected_chromedriver`）、Edge/Selenium、可选 Playwright。
+- 浏览器扫码登录：通过 Playwright 打开本机 Edge，启动失败时改用 Chrome。扫码时无需下载浏览器或 ChromeDriver。
 - Cookie 管理：登录 Cookie 保存为 Netscape 格式，默认路径为 `cookies/douyin_cookies.txt`。
 - 单视频解析：支持抖音短链、普通视频链接、图文/笔记链接以及带 `modal_id` 的页面链接。
 - 作者主页解析：支持从抖音用户主页链接中提取 `sec_user_id`，分页获取作者公开作品。
@@ -65,7 +65,7 @@
 - Windows 10/11
 - Python 3.10 或更高版本
 - Chrome 或 Edge 浏览器
-- 可访问抖音 Web 端、浏览器驱动下载源，以及更新和授权服务的网络环境
+- 可访问抖音 Web 端及更新和授权服务的网络环境
 
 主要依赖：
 
@@ -73,11 +73,10 @@
 - `PyQt5`：Qt GUI 基础库。
 - `PyQt-Fluent-Widgets`：QFluentWidgets 风格 GUI 组件。
 - `requests`：HTTP 请求和流式下载。
-- `undetected-chromedriver`：优先使用的扫码登录浏览器自动化方案。
-- `selenium`：浏览器控制层。
-- `playwright`：可选降级方案。
+- `playwright`：用于 GUI 扫码登录，调用本机 Edge 或 Chrome。
+- `undetected-chromedriver`、`selenium`：用于旧版命令行登录。
 
-客户端运行依赖见 [requirements.txt](requirements.txt)。Playwright 作为可选兜底方案在文件中保留为注释，需要时单独安装。日常运行客户端无需安装服务端依赖；本地启动服务端或执行完整测试时才需要 [服务端/requirements.txt](服务端/requirements.txt)。
+客户端运行依赖见 [requirements.txt](requirements.txt)。本地启动服务端或执行完整测试时，另需安装 [服务端/requirements.txt](服务端/requirements.txt)。
 
 ## 快速开始
 
@@ -114,12 +113,7 @@ python -m pip install -U pip
 python -m pip install -r requirements.txt
 ```
 
-如果希望启用 Playwright 降级方案：
-
-```bash
-python -m pip install playwright
-python -m playwright install chromium
-```
+安装 Python 依赖后，用本机已有的 Edge 或 Chrome 即可扫码。
 
 ### 3. 启动 GUI
 
@@ -268,7 +262,7 @@ GUI 默认从 `https://douyindown.secs.cc/videoDown.txt` 获取更新信息，�
 │       └── wechat.py               # 微信支付请求、签名及回调校验
 ├── core/                           # 平台无关基础能力
 │   ├── base_platform.py            # BasePlatform 抽象类、VideoInfo 和 VideoVariant 数据结构
-│   ├── browser_login.py            # 扫码登录：Chrome → Edge/Selenium → 可选 Playwright
+│   ├── browser_login.py            # Playwright 扫码登录：Edge → Chrome
 │   ├── chromedriver_util.py        # ChromeDriver 检测、下载与缓存
 │   ├── cookie_manager.py           # Netscape 格式 Cookie 读写
 │   ├── downloader.py               # 流式下载和进度回调
@@ -389,7 +383,7 @@ python -m unittest discover -s tests -v
 
 | 测试内容 | 检查目的 |
 | --- | --- |
-| Cookie、驱动和电脑身份 | 排除过期登录信息、匹配浏览器驱动、保持电脑身份稳定。 |
+| 浏览器登录、Cookie 和电脑身份 | 检查浏览器启动顺序、保存和读取登录信息、保持电脑身份稳定。 |
 | 抖音签名、详情和主页分页 | 验证签名与错误处理，不把未完成分页误报为全部解析成功。 |
 | 支付接口和授权窗口 | 检查订单、回调、授权期限、到期拦截、付款后继续下载及取消操作。 |
 | 用户统计和数据库迁移 | 检查成功下载计数、待上报队列、自然日边界、旧数据保留和时间字段。 |
@@ -471,17 +465,15 @@ package_release.bat
 
 进入「登录」标签页重新扫码登录。如果仍失败，可以删除 `cookies/douyin_cookies.txt` 后重新登录。
 
-### 2. 浏览器没有打开或 ChromeDriver 失败
+### 2. 扫码登录时浏览器没有打开
 
-确认已经安装 Chrome 或 Edge，并安装了依赖。GUI 登录失败时会弹出最后一条错误信息，完整运行日志位于 `logs/app.log`。
-
-ChromeDriver 会先通过 Google 官方版本索引匹配 Chrome 的构建版本，未找到时再匹配同一主版本，避免直接使用浏览器补丁版本号导致下载地址返回 404。
+请先手动打开 Edge 或 Chrome，确认能访问抖音。使用发布包时，请完整解压并保留 EXE 旁的 `_internal` 目录。源码运行时，在所用的 Python 环境更新依赖：
 
 ```bash
 python -m pip install -r requirements.txt
 ```
 
-登录流程在 Chrome 失败后先尝试 Edge/Selenium。两者均失败时，可按[快速开始](#快速开始)中的命令安装可选 Playwright 兜底。
+GUI 登录失败时会弹出最后一条错误信息，完整运行日志位于 `logs/app.log`。
 
 ### 3. API 返回错误或视频不可用
 
@@ -541,11 +533,11 @@ python -m pip install -r requirements.txt
 
 ## 已知限制
 
-- 当前主要按 Windows 环境实现，ChromeDriver 自动下载路径使用的是 Windows 版本。
+- 当前主要按 Windows 环境实现，旧版 CLI 的 ChromeDriver 自动下载路径使用 Windows 版本。
 - 抖音接口和风控策略可能变化，项目可用性依赖当前 Web API、Cookie 和签名逻辑。
 - 代理设置和封面下载开关目前已经出现在配置与 UI 中，但下载请求和封面保存逻辑尚未完整接入。
 - GUI 当前只注册了抖音平台；其他平台需要按 `BasePlatform` 接口自行扩展。
-- 打包脚本当前面向 Windows/PyInstaller；分发包默认使用 `undetected_chromedriver`，失败后会尝试 Edge/Selenium，安装 Playwright 时也可作为兜底方案。
+- 打包脚本面向 Windows/PyInstaller。分发包附带 Playwright 运行组件，扫码时使用本机 Edge 或 Chrome。
 
 ## 许可证
 
