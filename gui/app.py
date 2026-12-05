@@ -15,20 +15,27 @@ from qfluentwidgets import (
     Theme,
     setTheme,
     setThemeColor,
+    setFont,
 )
 
 from core.paths import ensure_runtime_dirs, runtime_path
 from core.update_checker import fetch_update_info, has_new_version
 from gui.about_tab import AboutTab, AUTHOR_WECHAT
 from gui.authorization_tab import AuthorizationTab
+from gui.compact_style import (
+    FONT_SIZE_CAPTION,
+    NAVIGATION_WIDTH,
+    TITLE_BAR_HEIGHT,
+    apply_compact_style,
+    apply_compact_window_chrome,
+)
 from gui.download_tab import DownloadTab
-from gui.feedback_tab import FeedbackTab
 from gui.login_tab import LoginTab
 from gui.settings_tab import SettingsTab
 
 
-_TITLE_BAR_HEIGHT = 48
-_NAVIGATION_WIDTH = 132
+_TITLE_BAR_HEIGHT = TITLE_BAR_HEIGHT
+_NAVIGATION_WIDTH = NAVIGATION_WIDTH
 
 
 class UpdateDialog(MessageBoxBase):
@@ -62,7 +69,8 @@ class UpdateDialog(MessageBoxBase):
             self.actionButton.clicked.connect(self.reject)
         self.buttonLayout.addWidget(self.actionButton, 1)
 
-        self.widget.setMinimumWidth(420)
+        self.widget.setMinimumWidth(380)
+        apply_compact_style(self)
 
     def _open_download(self, url):
         if url:
@@ -94,7 +102,8 @@ class UpdateCheckFailedDialog(MessageBoxBase):
         self.yesButton.clicked.connect(self._quit_application)
         self.hideCancelButton()
 
-        self.widget.setMinimumWidth(460)
+        self.widget.setMinimumWidth(400)
+        apply_compact_style(self)
 
     def _quit_application(self):
         self.accept()
@@ -128,6 +137,7 @@ class AnnouncementDialog(MessageBoxBase):
         self.viewLayout.addWidget(self.content)
         self.yesButton.setText('我知道了')
         self.hideCancelButton()
+        apply_compact_style(self)
 
 
 class MainWindow(FluentWindow):
@@ -149,13 +159,16 @@ class MainWindow(FluentWindow):
         setThemeColor('#0078D4')
 
         self.setWindowTitle('青柠视频下载')
-        self.resize(980, 720)
-        self.setMinimumSize(820, 560)
+        self.resize(900, 620)
+        self.setMinimumSize(740, 500)
 
         self._configure_content_area()
         self._configure_navigation()
         self._build_status_bar()
         self._build_ui()
+        apply_compact_style(self)
+        apply_compact_window_chrome(self)
+        setFont(self.status_label, FONT_SIZE_CAPTION)
         self._sync_title_bar()
         QTimer.singleShot(500, self._start_update_check)
 
@@ -188,9 +201,10 @@ class MainWindow(FluentWindow):
         status_bar = QWidget(self.content_wrapper)
         status_bar.setObjectName('statusBar')
         status_layout = QHBoxLayout(status_bar)
-        status_layout.setContentsMargins(16, 6, 16, 8)
+        status_layout.setContentsMargins(14, 4, 14, 5)
         status_layout.setSpacing(0)
         self.status_label = BodyLabel('就绪', status_bar)
+        setFont(self.status_label, FONT_SIZE_CAPTION)
         status_layout.addWidget(self.status_label)
         wrapper_layout.addWidget(status_bar)
 
@@ -217,10 +231,10 @@ class MainWindow(FluentWindow):
             settings_getter=self.settings_tab.get_config,
             authorization_check=self.authorization_tab.ensure_authorized,
             download_success_callback=self.authorization_tab.record_video_download,
+            navigate_callback=self._navigate_to,
         )
         self.settings_tab.config_saved.connect(self.download_tab.apply_settings)
         self.about_tab = AboutTab(self)
-        self.feedback_tab = FeedbackTab(self)
         self.authorization_tab.computer_uuid_changed.connect(self.about_tab.set_computer_uuid)
         if self.authorization_tab.computer_uuid:
             self.about_tab.set_computer_uuid(self.authorization_tab.computer_uuid)
@@ -229,7 +243,17 @@ class MainWindow(FluentWindow):
         self.addSubInterface(self.login_tab, FIF.FINGERPRINT, '登录')
         self.addSubInterface(self.settings_tab, FIF.SETTING, '设置')
         self.addSubInterface(self.about_tab, FIF.INFO, '说明')
-        self.addSubInterface(self.feedback_tab, FIF.FEEDBACK, '问题反馈')
+
+    def _navigate_to(self, target):
+        targets = {
+            'download': self.download_tab,
+            'login': self.login_tab,
+            'settings': self.settings_tab,
+            'about': self.about_tab,
+        }
+        widget = targets.get(target)
+        if widget is not None:
+            self.switchTo(widget)
 
     @pyqtSlot(str)
     def _status_log(self, message):

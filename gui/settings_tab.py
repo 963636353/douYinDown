@@ -16,6 +16,13 @@ from qfluentwidgets import (
 )
 
 from core.paths import runtime_path
+from gui.compact_style import (
+    CARD_MARGINS,
+    CARD_SPACING,
+    PAGE_MARGINS,
+    PAGE_SPACING,
+    apply_compact_style,
+)
 
 
 CONFIG_PATH = runtime_path('config.json')
@@ -47,14 +54,14 @@ class SettingsTab(QWidget):
 
     def _build_ui(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(26, 22, 26, 18)
-        root.setSpacing(14)
+        root.setContentsMargins(*PAGE_MARGINS)
+        root.setSpacing(PAGE_SPACING)
 
         download_card = CardWidget(self)
         download_layout = QGridLayout(download_card)
-        download_layout.setContentsMargins(18, 16, 18, 18)
-        download_layout.setHorizontalSpacing(12)
-        download_layout.setVerticalSpacing(12)
+        download_layout.setContentsMargins(*CARD_MARGINS)
+        download_layout.setHorizontalSpacing(CARD_SPACING)
+        download_layout.setVerticalSpacing(CARD_SPACING)
 
         download_layout.addWidget(BodyLabel('保存目录:', download_card), 0, 0, Qt.AlignRight)
         self.dir_edit = LineEdit(download_card)
@@ -86,9 +93,9 @@ class SettingsTab(QWidget):
 
         proxy_card = CardWidget(self)
         proxy_layout = QGridLayout(proxy_card)
-        proxy_layout.setContentsMargins(18, 16, 18, 18)
-        proxy_layout.setHorizontalSpacing(12)
-        proxy_layout.setVerticalSpacing(12)
+        proxy_layout.setContentsMargins(*CARD_MARGINS)
+        proxy_layout.setHorizontalSpacing(CARD_SPACING)
+        proxy_layout.setVerticalSpacing(CARD_SPACING)
 
         self.proxy_enable_check = CheckBox('启用代理', proxy_card)
         self.proxy_enable_check.setChecked(self.config.get('proxy_enabled', False))
@@ -116,6 +123,7 @@ class SettingsTab(QWidget):
         root.addStretch(1)
 
         self._toggle_proxy()
+        apply_compact_style(self)
 
     def _toggle_proxy(self, *_args):
         self.proxy_entry.setEnabled(self.proxy_enable_check.isChecked())
@@ -157,6 +165,7 @@ class SettingsTab(QWidget):
         dialog = MessageBox(title, content, self.window())
         dialog.hideCancelButton()
         dialog.yesButton.setText('知道了')
+        apply_compact_style(dialog)
         dialog.exec()
 
     def get_config(self):

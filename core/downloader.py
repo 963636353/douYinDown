@@ -44,3 +44,102 @@ def download_video(
     speed = downloaded / elapsed / 1024 / 1024 if elapsed > 0 else 0
     print(f'   完成 (速度: {speed:.1f} MB/s)')
     return downloaded
+
+
+_IMAGE_CONTENT_TYPES = {
+    'image/jpeg': '.jpg',
+    'image/jpg': '.jpg',
+    'image/png': '.png',
+    'image/webp': '.webp',
+    'image/gif': '.gif',
+    'image/heic': '.heic',
+    'image/avif': '.avif',
+}
+
+
+def _ext_from_response(response, fallback: str) -> str:
+    content_type = (response.headers.get('Content-Type') or '').split(';', 1)[0].strip().lower()
+    return _IMAGE_CONTENT_TYPES.get(content_type, fallback)
+
+
+def _download_with_fallback(urls, dest_base: str, default_ext: str, headers: dict, detect_ext: bool = False) -> str:
+    candidates = [u for u in urls if u]
+    if not candidates:
+        raise Exception('缺少有效下载地址')
+
+    last_error = None
+    for attempt in range(2):
+        for url in candidates:
+            part_path = f'{dest_base}{default_ext}.part'
+            try:
+                with requests.get(url, headers=headers, stream=True, timeout=30) as resp:
+                    if resp.status_code != 200:
+                        raise Exception(f'HTTP {resp.status_code}')
+                    ext = _ext_from_response(resp, default_ext) if detect_ext else default_ext
+                    final_path = f'{dest_base}{ext}'
+                    with open(part_path, 'wb') as out:
+                        for chunk in resp.iter_content(chunk_size=65536):
+                            if chunk:
+                                out.write(chunk)
+                os.replace(part_path, final_path)
+                return final_path
+            except Exception as exc:
+                last_error = exc
+                if os.path.exists(part_path):
+                    try:
+                        os.remove(part_path)
+                    except OSError:
+                        pass
+        if attempt == 0:
+            time.sleep(0.5)
+
+    raise Exception(f'文件下载失败: {last_error}')
+
+
+def download_images(
+    image_items,
+    target_dir: str,
+    headers: dict,
+    progress_callback: Optional[ProgressCallback] = None,
+) -> list:
+    """Download all images (and optional Live Photo videos) into target_dir."""
+    if not image_items:
+        raise Exception('没有可下载的图片')
+
+    os.makedirs(target_dir, exist_ok=True)
+    total_files = sum(1 + (1 if getattr(item, 'live_video_url', None) else 0) for item in image_items)
+    pad_width = max(2, len(str(len(image_items))))
+    completed = 0
+    saved_paths = []
+
+    for index, item in enumerate(image_items, start=1):
+        prefix = f'{index:0{pad_width}d}'
+        img_urls = [item.url, *(getattr(item, 'backup_urls', None) or [])]
+        img_path = _download_with_fallback(
+            img_urls,
+            os.path.join(target_dir, prefix),
+            getattr(item, 'ext', '.jpg') or '.jpg',
+            headers,
+            detect_ext=True,
+        )
+        saved_paths.append(img_path)
+        completed += 1
+        if progress_callback:
+            progress_callback(completed, total_files)
+
+        live_url = getattr(item, 'live_video_url', None)
+        if live_url:
+            live_urls = [live_url, *(getattr(item, 'live_video_backup_urls', None) or [])]
+            live_path = _download_with_fallback(
+                live_urls,
+                os.path.join(target_dir, f'{prefix}_live'),
+                '.mp4',
+                headers,
+                detect_ext=False,
+            )
+            saved_paths.append(live_path)
+            completed += 1
+            if progress_callback:
+                progress_callback(completed, total_files)
+
+    return saved_paths

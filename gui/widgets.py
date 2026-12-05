@@ -1,4 +1,5 @@
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, pyqtSignal
+from PyQt5.QtGui import QBrush, QColor
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -43,6 +44,9 @@ class ProgressPanel(QWidget):
 class DownloadList(TableWidget):
     """QFluentWidgets table-based download list."""
 
+    inspect_error_requested = pyqtSignal(str)
+    retry_item_requested = pyqtSignal(str)
+
     COLUMN_STATUS = 2
     COLUMN_PROGRESS = 3
     COLUMNS = ('#', '\u6587\u4ef6\u540d', '\u72b6\u6001', '\u8fdb\u5ea6')
@@ -71,6 +75,20 @@ class DownloadList(TableWidget):
 
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._show_menu)
+        self.cellDoubleClicked.connect(self._on_cell_double_clicked)
+
+    def _iid_for_row(self, row):
+        if 0 <= row < len(self._iid_order):
+            return self._iid_order[row]
+        return None
+
+    def _on_cell_double_clicked(self, row, _column):
+        iid = self._iid_for_row(row)
+        if not iid:
+            return
+        data = self.item_data.get(iid) or {}
+        if data.get('error_diagnosis') is not None or self.status(iid) == '失败':
+            self.inspect_error_requested.emit(iid)
 
     def _show_menu(self, pos):
         row = self.rowAt(pos.y())
@@ -78,7 +96,17 @@ class DownloadList(TableWidget):
             return
 
         self.selectRow(row)
+        iid = self._iid_for_row(row)
         menu = RoundMenu(parent=self)
+        if iid:
+            data = self.item_data.get(iid) or {}
+            if data.get('error_diagnosis') is not None or self.status(iid) == '失败':
+                inspect_action = Action(FIF.INFO, '查看失败原因', self)
+                inspect_action.triggered.connect(lambda: self.inspect_error_requested.emit(iid))
+                retry_action = Action(FIF.SYNC, '重试此项', self)
+                retry_action.triggered.connect(lambda: self.retry_item_requested.emit(iid))
+                menu.addAction(inspect_action)
+                menu.addAction(retry_action)
         delete_action = Action(FIF.DELETE, '删除', self)
         delete_action.triggered.connect(self._remove_selected)
         menu.addAction(delete_action)
@@ -165,6 +193,42 @@ class DownloadList(TableWidget):
             status_item.setText(status)
         if progress_pct and progress_item:
             progress_item.setText(progress_pct)
+        if status != '失败':
+            self.clear_item_error(iid)
+
+    def set_item_error(self, iid, diagnosis):
+        row = self.row_for_iid(iid)
+        if row is None:
+            return
+        data = self.item_data.get(iid)
+        if data is not None:
+            data['error_diagnosis'] = diagnosis
+        tooltip = (
+            f'{diagnosis.title}\n原因：{diagnosis.reason}\n建议：{diagnosis.suggestion}'
+            '\n（双击此行或右键可查看详情并重试）'
+        )
+        for col in (1, self.COLUMN_STATUS):
+            cell = self.item(row, col)
+            if cell:
+                cell.setToolTip(tooltip)
+        status_item = self.item(row, self.COLUMN_STATUS)
+        if status_item:
+            status_item.setForeground(QBrush(QColor('#C42B1C')))
+
+    def clear_item_error(self, iid):
+        row = self.row_for_iid(iid)
+        data = self.item_data.get(iid)
+        if data is not None:
+            data.pop('error_diagnosis', None)
+        if row is None:
+            return
+        for col in (1, self.COLUMN_STATUS):
+            cell = self.item(row, col)
+            if cell:
+                cell.setToolTip('')
+        status_item = self.item(row, self.COLUMN_STATUS)
+        if status_item:
+            status_item.setForeground(QBrush())
 
     def status(self, iid):
         row = self.row_for_iid(iid)

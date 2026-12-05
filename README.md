@@ -1,6 +1,6 @@
 # 抖音视频下载器
 
-青柠视频下载是一个以 QFluentWidgets 图形界面为主的抖音视频下载工具，支持浏览器扫码登录、登录信息保存、批量解析链接、作者主页作品解析、画质选择以及并发下载。项目保留了早期的命令行入口，同时包含支付授权、用户统计和更新信息服务端。
+青柠视频下载是一个以 QFluentWidgets 图形界面为主的抖音媒体下载工具，支持浏览器扫码登录、登录信息保存、自由粘贴分享口令批量提取链接、单视频/图文/实况图下载、合集选集下载、作者主页作品解析、画质选择、错误诊断指引以及并发下载。项目保留了早期的命令行入口，同时包含支付授权、用户统计和更新信息服务端。
 
 > 说明：本项目仅供个人学习、研究和下载本人有权保存的内容使用。请遵守抖音平台规则、当地法律法规以及作品版权要求，不要用于批量搬运、侵权传播或任何违反平台条款的用途。
 
@@ -19,18 +19,17 @@
 
 ## 功能特性
 
-- 图形界面：基于 `PyQt-Fluent-Widgets`，左侧导航包含下载、登录、设置、说明和问题反馈。说明页展示版本号、作者微信、电脑身份及教程入口。
-- 问题反馈：可选择问题或建议、填写描述和选填微信、添加截图。点击提交时自动附带过滤凭据后的近期诊断日志，后台发送至反馈服务；成功弹出提示，失败保留内容并提示失败原因和作者微信。
+- 图形界面：基于 `PyQt-Fluent-Widgets`，采用紧凑精致排版并自适应明暗主题；左侧导航包含下载、登录、设置和说明。说明页展示版本号、作者微信、电脑身份及教程入口。
 - 使用权限：后台登记电脑身份并校验使用期限，到期后点击下载或失败重试才显示单个窗口选套餐和扫码付款；付费授权确认后自动继续下载，体验期间不显示授权入口或收费信息。
 - 浏览器扫码登录：通过 Playwright 打开本机 Edge，启动失败时改用 Chrome。扫码时无需下载浏览器或 ChromeDriver。
 - Cookie 管理：登录 Cookie 保存为 Netscape 格式，默认路径为 `cookies/douyin_cookies.txt`。
-- 单视频解析：支持抖音短链、普通视频链接、图文/笔记链接以及带 `modal_id` 的页面链接。
-- 作者主页解析：支持从抖音用户主页链接中提取 `sec_user_id`，分页获取作者公开作品。
-- 批量输入：下载页支持每行一个链接，解析后加入下载队列。
-- 视频/音频切换：GUI 可选择下载视频或从作品音乐信息中提取音频链接。
-- 画质选择：解析到多个视频源时，可按最高可用、1080p、720p、540p、480p、最低可用或默认源选择。
-- 并发下载：可在设置页配置并发数，下载进度会回写到 GUI 列表和底部进度条。
-- 更新检查：GUI 启动后请求远程版本配置，远程版本号与本地不同就显示更新提示；更新检查失败时显示提示并退出。
+- 分享口令与多链接提取：支持直接粘贴抖音 App 分享口令、混合文本或多条链接，自动提取并去重有效 URL。
+- 视频与图文/实况图解析：支持抖音短链、普通视频链接、图文/笔记链接以及带 `modal_id` 的页面链接（含 `user/self?...&modal_id=` 和精选页）；图文作品自动下载全部高清无水印原图到独立子目录，并支持同时保存实况图（Live Photo）动态视频。
+- 合集解析与选集：支持手机端合集分享短链、网页合集链接，以及勾选“解析视频所属合集”后从单视频展开所属合集；解析后弹窗勾选需要下载的集数并按合集名建子目录保存。
+- 作者主页解析：支持从抖音用户主页链接中提取 `sec_user_id`，按需按发布日期筛选并分页获取作者公开作品。
+- 视频/音频切换与画质选择：GUI 可选择下载视频或提取音频；解析到多个视频源时，可按最高可用、1080p、720p、540p、480p、最低可用或默认源选择。
+- 并发下载与错误诊断：可在设置页配置并发数，进度实时回写到列表与进度条；解析或下载失败时提供结构化错误原因、快捷操作（如一键跳转登录/重试）、失败明细弹窗及列表项双击查看详情与单项重试。
+- 更新检查与公告：GUI 启动后请求远程版本配置，支持版本号比对、可选/强制更新及启动公告弹窗；更新检查失败时显示提示并退出。
 - 用户统计：后台上报启动和成功保存的视频数量，服务端提供公开的活跃用户汇总页面。
 - 登录页“检查登录信息”只检查本地 Cookie 是否存在、是否超过保存的有效期；实际接口是否允许访问，以解析结果为准。
 - 旧版 CLI 保留：`douyin_downloader.py` 仍可作为命令行版本运行。
@@ -42,12 +41,12 @@
 
 | 类型 | 支持情况 |
 | --- | --- |
-| 抖音短链 `https://v.douyin.com/...` | 支持，会自动跟随跳转 |
-| 视频链接 `https://www.douyin.com/video/<id>` | 支持 |
-| 图文/笔记链接 `https://www.douyin.com/note/<id>` | 支持解析 ID，能否下载取决于接口返回的视频资源 |
-| 带 `modal_id` 的页面链接 | 支持从查询参数提取作品 ID |
-| 浏览器精选页 `/jingxuan?modal_id=<id>` | 支持，与分享短链接共用视频详情流程 |
-| 作者主页 `/user/<sec_user_id>` | 支持分页获取公开作品 |
+| 抖音短链 / 分享口令 `https://v.douyin.com/...` | 支持直接粘贴整段分享文案，自动提取 URL 并跟随跳转 |
+| 视频链接 `https://www.douyin.com/video/<id>` | 支持；若视频属于合集，勾选“解析视频所属合集”可展开整套合集 |
+| 图文/笔记链接 `https://www.douyin.com/note/<id>` | 支持下载全部高清无水印原图（按序号存入子目录），含实况图 Live Photo 视频 |
+| 带 `modal_id` 的页面链接 | 支持从查询参数提取视频或图文作品 ID（含 `/user/self?...&modal_id=`、`/jingxuan?modal_id=`） |
+| 抖音合集链接 `/collection/<id>`、`/share/mix/detail/`、`/share/playlet/detail/` | 支持分页解析合集并在弹窗中勾选集数下载 |
+| 作者主页 `/user/<sec_user_id>` | 支持分页获取公开作品，可选按发布日期范围筛选 |
 | 需要登录或权限受限内容 | 需要有效 Cookie，仍可能因权限、删除、风控等原因失败 |
 
 ## 截图
@@ -144,17 +143,18 @@ python main.py
 
    - 回到「下载」界面。
    - 选择平台，目前默认为「抖音」。
-   - 选择下载类型：视频或音频。
-   - 下载视频时可选择画质偏好。
+   - 选择下载类型：视频或音频（图文/实况图作品会自动识别并按图集保存）。
+   - 下载视频时可选择画质偏好；需要从单视频链接展开其所属合集时，可勾选「解析视频所属合集」。
    - 解析作者主页时，如需限制作品发布日期，可勾选「按发布日期筛选」并选择开始、结束日期；默认不启用筛选。
-   - 在输入框中粘贴一个或多个链接，每行一个。
-   - 点击「解析」，或使用 `Ctrl + Enter`。
+   - 在输入框中粘贴单个或多个链接，也支持直接粘贴包含文字的抖音分享口令，程序会自动提取并去重链接。
+   - 点击「解析」，或使用 `Ctrl + Enter`；若解析合集，会自动弹出选集窗口勾选要加入队列的集数。
+   - 若部分或全部链接解析失败，顶部会展示错误诊断提示条并提供快捷操作（如跳转登录、重试失败项、查看失败明细）。
 
 4. 下载：
 
    - 解析成功后，作品会进入下载列表。
-   - 点击「全部下载」开始并发下载。
-   - 文件名会按队列顺序自动加序号前缀，便于保持下载顺序。
+   - 点击「全部下载」开始并发下载；失败项可双击列表行查看具体诊断原因并单独重试，也可点击「重试失败」。
+   - 文件名会按队列顺序自动加序号前缀，图文和合集作品会自动归档到对应子目录。
    - 使用期限到期时会在下载前显示套餐和支付窗口；关闭窗口不会开始下载，网络异常或设备禁用会分别提示。
    - 整批任务结束后显示成功和失败数量；启用“下载完成后打开文件夹”时，确认结果后打开成功下载所在的目录。
 
@@ -240,10 +240,11 @@ GUI 默认从 `https://douyindown.secs.cc/videoDown.txt` 获取更新信息，�
 ├── package_release.bat             # 打包脚本快捷入口
 ├── images/                         # README 截图
 ├── docs/                           # 补充文档，不参与程序启动
+│   ├── UUID身份更新部署.md          # 电脑 UUID 身份迁移与部署说明
 │   ├── 产品计划.md                  # 需求、修改记录和待核实事项
 │   ├── 统计更新部署.md              # 用户统计升级与旧电脑身份迁移说明
 │   └── 更新信息部署.md              # 更新接口部署与 videoDown.txt 维护说明
-├── tests/                          # 自动测试：下载接口、Cookie、驱动、支付、授权、统计和更新
+├── tests/                          # 自动测试：链接提取、图文/合集、错误诊断、下载、Cookie、支付授权与更新
 ├── payment_kit/                    # 客户端直接依赖：支付接口、电脑身份、授权、Qt 窗口和统计上报
 ├── 服务端/                         # 单独部署的支付授权、用户统计及更新信息后台
 │   ├── README.md                   # 服务端安装、配置、接口与联调说明
@@ -261,32 +262,36 @@ GUI 默认从 `https://douyindown.secs.cc/videoDown.txt` 获取更新信息，�
 │       ├── stats_page.py           # 公开用户统计页面
 │       └── wechat.py               # 微信支付请求、签名及回调校验
 ├── core/                           # 平台无关基础能力
-│   ├── base_platform.py            # BasePlatform 抽象类、VideoInfo 和 VideoVariant 数据结构
+│   ├── base_platform.py            # BasePlatform 抽象类、VideoInfo / VideoVariant / ImageItem / CollectionInfo
 │   ├── browser_login.py            # Playwright 扫码登录：Edge → Chrome
 │   ├── chromedriver_util.py        # ChromeDriver 检测、下载与缓存
 │   ├── cookie_manager.py           # Netscape 格式 Cookie 读写
-│   ├── downloader.py               # 流式下载和进度回调
+│   ├── downloader.py               # 视频流式下载与图文/实况图多源回退下载
+│   ├── error_diagnosis.py          # 解析与下载失败的结构化错误诊断与建议归类
+│   ├── parse_service.py            # 平台无关的批量链接解析编排（合集/视频/主页分流与汇总）
 │   ├── paths.py                    # 源码运行和 exe 运行时路径
 │   ├── payment_config.py           # 支付连接配置和本机凭据路径
-│   ├── feedback/                   # 反馈协议、附件限制、诊断日志和提交服务
-│   └── update_checker.py           # 远程版本检查
+│   ├── quality.py                  # 视频多清晰度选项归一化与偏好匹配
+│   ├── update_checker.py           # 远程版本检查
+│   └── url_extractor.py            # 从分享口令与混合文本中提取并去重 URL
 ├── gui/                            # QFluentWidgets GUI
-│   ├── app.py                      # 主窗口、左侧导航和状态栏
+│   ├── app.py                      # 主窗口、左侧导航、状态栏、更新与启动公告弹窗
 │   ├── about_tab.py                # 说明页：版本、作者、电脑身份和教程
 │   ├── authorization_tab.py        # 后台授权校验、电脑登记和下载统计，不加入导航
-│   ├── download_tab.py             # 链接解析、下载队列、并发下载
-│   ├── feedback_tab.py             # 问题反馈表单与提交状态
-│   ├── feedback_worker.py          # 后台任务和主线程结果通知
-│   ├── feedback_dialogs.py         # 反馈成功提示窗口
+│   ├── collection_dialog.py        # 合集选集弹窗
+│   ├── compact_style.py            # 紧凑视觉比例与明暗主题辅助样式
+│   ├── download_tab.py             # 下载页 UI 编排、队列状态管理与并发下载调度
+│   ├── error_widgets.py            # 顶部错误诊断提示条、批量解析失败明细弹窗与下载失败详情弹窗
 │   ├── login_tab.py                # 登录状态和 Cookie 操作
 │   ├── payment_dialog.py           # 到期后的套餐选择与扫码支付窗口
 │   ├── settings_tab.py             # 设置页和 config.json 编辑
 │   └── widgets.py                  # 进度条、下载列表组件
 ├── platforms/
 │   └── douyin/
-│       ├── platform.py             # DouyinPlatform 实现
+│       ├── platform.py             # DouyinPlatform 接口实现与分页抓取
 │       ├── api.py                  # 抖音 API 参数、请求头和签名
-│       └── url_parser.py           # 链接解析和文件名清理
+│       ├── aweme_parser.py         # Aweme JSON 解析、图文/实况图与画质变体提取
+│       └── url_parser.py           # 链接解析（视频/图文/合集/主页）和文件名清理
 ├── cookies/                        # 登录 Cookie，公开上传前不要提交真实文件
 ├── downloads/                      # 下载输出目录
 └── logs/                           # 程序状态与错误日志，以及 f2 或历史运行日志
@@ -326,17 +331,18 @@ GUI 默认从 `https://douyindown.secs.cc/videoDown.txt` 获取更新信息，�
   -> cookies/<platform>_cookies.txt
 
 解析链接
-  -> gui.download_tab.DownloadTab._parse_url()
-  -> platform.extract_video_id() 或 platform.extract_profile_id()
-  -> platform.get_video_info() 或 platform.get_profile_videos()
-  -> core.base_platform.VideoInfo
+  -> core.url_extractor.extract_urls() 从分享口令或混合文本提取去重 URL
+  -> core.parse_service.run_batch_parse() 分流合集 / 单作品 / 作者主页
+  -> platform.extract_collection_id() / extract_video_id() / extract_profile_id()
+  -> platform.get_collection_videos() / get_video_info() / get_profile_videos()
+  -> core.base_platform.VideoInfo / CollectionInfo（失败时由 core.error_diagnosis 诊断归类）
 
 下载文件
   -> gui.download_tab.DownloadTab._start_all_downloads()
   -> 后台授权校验；到期时显示套餐和支付窗口
-  -> 校验通过后提交下载任务
-  -> core.downloader.download_video()
-  -> 保存到 download_dir
+  -> 校验通过后提交并发下载任务
+  -> core.downloader.download_video() 或 download_images()
+  -> 保存到 download_dir（图文与合集按子目录归档）
   -> 成功保存的视频写入本机统计队列，后台上报服务端
 ```
 
@@ -355,10 +361,12 @@ GUI 默认从 `https://douyindown.secs.cc/videoDown.txt` 获取更新信息，�
 - `build_download_headers(cookies)`
 - `resolve_short_url(url)`
 
-`BasePlatform` 还提供主页解析的可选接口，目前由抖音平台实现：
+`BasePlatform` 还提供主页与合集解析的可选接口，目前由抖音平台实现：
 
 - `extract_profile_id(url)`
 - `get_profile_videos(profile_id, cookies, progress_callback=None, *, start_time=None, end_time=None)`
+- `extract_collection_id(url)`
+- `get_collection_videos(collection_id, cookies, progress_callback=None)`
 
 抖音 Web API 通过 `f2.utils.abogus` 生成 `a_bogus` 参数，并使用本地 Cookie 的 UIFID、同源指纹及 SecSDK 签名。明确的 Argus 身份拒绝立即提示，其他临时 403 最多请求三次；这些身份头不会发送到视频下载 CDN。
 
@@ -384,10 +392,11 @@ python -m unittest discover -s tests -v
 | 测试内容 | 检查目的 |
 | --- | --- |
 | 浏览器登录、Cookie 和电脑身份 | 检查浏览器启动顺序、保存和读取登录信息、保持电脑身份稳定。 |
-| 抖音签名、详情和主页分页 | 验证签名与错误处理，不把未完成分页误报为全部解析成功。 |
+| 抖音签名、详情、图文/实况图、合集与主页分页 | 验证签名、无水印图文与 Live Photo 保存、合集选集、短链提取与分页错误处理。 |
+| 错误诊断与 UI 反馈 | 检查未登录、外链、风控、网络超时等错误归类，以及顶部提示条、失败弹窗与单项重试交互。 |
 | 支付接口和授权窗口 | 检查订单、回调、授权期限、到期拦截、付款后继续下载及取消操作。 |
 | 用户统计和数据库迁移 | 检查成功下载计数、待上报队列、自然日边界、旧数据保留和时间字段。 |
-| 更新信息和本机联调 | 检查更新文件读取、错误响应、版本判断及本机 HTTP 演示流程。 |
+| 更新信息、启动公告与本机联调 | 检查更新文件读取、启动公告显示、错误响应、版本判断及本机 HTTP 演示流程。 |
 
 支付相关自动测试使用临时数据库、模拟微信响应或本机演示服务，不代表已经验证线上真实支付回调。线上部署状态和历史联调记录需要另行核实。
 
@@ -431,7 +440,6 @@ python -m unittest discover -s tests -v
 
 | 文档 | 适用场景 |
 | --- | --- |
-| [问题反馈接入](docs/问题反馈接入.md) | 反馈模块分工、接口地址、诊断日志、上传限制及测试方式。 |
 | [服务端说明](服务端/README.md) | 安装和启动服务端、配置支付、修改套餐、查看接口及本机演示流程。 |
 | [统计更新部署](docs/统计更新部署.md) | 升级用户统计、迁移数据库、保留电脑身份和旧授权。 |
 | [更新信息部署](docs/更新信息部署.md) | 部署更新接口、维护版本号和下载地址；统计更新尚未部署时先完成统计升级。 |

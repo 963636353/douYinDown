@@ -25,7 +25,7 @@ class StartupAnnouncementTests(unittest.TestCase):
         self.paths = patch('core.paths.app_dir', return_value=self.temp.name)
         self.paths.start()
         self.addCleanup(self.paths.stop)
-        # 保留真实主窗口及弹窗，不初始化与本功能无关的授权、下载和反馈服务。
+        # 保留真实主窗口及弹窗，不初始化与本功能无关的授权和下载服务。
         with patch.object(MainWindow, '_build_ui'), patch.object(MainWindow, '_start_update_check'):
             self.window = MainWindow([])
             self.window.show()

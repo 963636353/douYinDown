@@ -7,6 +7,7 @@ from qfluentwidgets import BodyLabel, MessageBoxBase, PrimaryPushButton, PushBut
 from payment_kit import PaymentError
 from payment_kit.qt import BuyDialog, PayThread, background_request, format_plan_name
 from gui.about_tab import AUTHOR_WECHAT
+from gui.compact_style import apply_compact_style
 
 
 class AuthorizationDialog(MessageBoxBase):
@@ -57,7 +58,8 @@ class AuthorizationDialog(MessageBoxBase):
         self.change_button.hide()
         self.buttonLayout.insertWidget(1, self.change_button, 1)
         self.cancelButton.setText("关闭")
-        self.widget.setMinimumWidth(560)
+        self.widget.setMinimumWidth(480)
+        apply_compact_style(self)
         self.finish_timer = QTimer(self)
         self.finish_timer.setSingleShot(True)
         self.finish_timer.timeout.connect(self._continue_download)
@@ -93,7 +95,8 @@ class AuthorizationDialog(MessageBoxBase):
             for index, plan in enumerate(plans):
                 name = format_plan_name(plan)
                 button = TogglePushButton(f"{name}\n￥{plan.get('price', '?')}", self.plan_widget)
-                button.setMinimumHeight(70)
+                button.setMinimumHeight(56)
+                apply_compact_style(button)
                 self.plan_group.addButton(button, index)
                 self.plan_layout.addWidget(button, index // 3, index % 3)
                 self._plans[index] = plan

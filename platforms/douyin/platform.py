@@ -3,8 +3,8 @@ from typing import Callable, List, Optional
 
 import requests
 
-from core.base_platform import BasePlatform, VideoInfo, VideoVariant
-from platforms.douyin import api, url_parser
+from core.base_platform import BasePlatform, CollectionInfo, VideoInfo
+from platforms.douyin import api, aweme_parser, url_parser
 
 
 class DouyinPlatform(BasePlatform):
@@ -35,11 +35,14 @@ class DouyinPlatform(BasePlatform):
     def extract_profile_id(self, url: str) -> Optional[str]:
         return url_parser.extract_sec_user_id(url)
 
+    def extract_collection_id(self, url: str) -> Optional[str]:
+        return url_parser.extract_mix_id(url)
+
     def sanitize_filename(self, title: str) -> str:
         return url_parser.sanitize_filename(title)
 
-    def resolve_short_url(self, url: str) -> Optional[str]:
-        return url_parser.resolve_short_url(url)
+    def resolve_short_url(self, url: str, raise_on_error: bool = False) -> Optional[str]:
+        return url_parser.resolve_short_url(url, raise_on_error=raise_on_error)
 
     def build_download_headers(self, cookies: dict) -> dict:
         return api.build_headers(cookies)
@@ -170,6 +173,98 @@ class DouyinPlatform(BasePlatform):
 
         return videos
 
+    def get_collection_videos(
+        self,
+        collection_id: str,
+        cookies: dict,
+        progress_callback: Optional[Callable[[int, int, bool], None]] = None,
+    ) -> CollectionInfo:
+        videos: List[VideoInfo] = []
+        episodes: List[Optional[int]] = []
+        seen_video_ids = set()
+        seen_cursors = set()
+        collection_title = ''
+        cursor = 0
+        page = 0
+
+        while page < 1000:
+            if cursor in seen_cursors:
+                raise RuntimeError(f'合集分页游标重复，解析未完成（已找到 {len(videos)} 个视频）')
+            seen_cursors.add(cursor)
+            page += 1
+
+            params = api.build_mix_aweme_params(collection_id, cursor=cursor, count=20)
+            data = self._get_collection_page(params, cookies, page, len(videos))
+
+            for aweme in data.get('aweme_list') or []:
+                aweme_id = str(aweme.get('aweme_id') or '')
+                if not aweme_id or aweme_id in seen_video_ids:
+                    continue
+
+                mix_name, episode = self._extract_mix_meta(aweme)
+                if mix_name and not collection_title:
+                    collection_title = mix_name
+
+                try:
+                    info = self._video_info_from_aweme(aweme, aweme_id)
+                except Exception:
+                    try:
+                        info = self.get_video_info(aweme_id, cookies)
+                    except Exception:
+                        continue
+
+                seen_video_ids.add(info.video_id)
+                videos.append(info)
+                episodes.append(episode)
+
+            has_more = data.get('has_more') in (1, '1', True)
+            if progress_callback:
+                progress_callback(len(videos), page, has_more)
+            if not has_more:
+                break
+
+            next_cursor = self._to_int(data.get('cursor'))
+            if next_cursor is None or next_cursor < 0 or next_cursor in seen_cursors:
+                raise RuntimeError(f'合集第 {page} 页返回无效分页游标，解析未完成（已找到 {len(videos)} 个视频）')
+
+            cursor = next_cursor
+            time.sleep(0.25)
+        else:
+            raise RuntimeError(f'合集达到分页上限，解析未完成（已找到 {len(videos)} 个视频）')
+
+        if not collection_title:
+            collection_title = self._fetch_mix_title(collection_id, cookies) or f'合集_{collection_id}'
+        subdir = self.sanitize_filename(collection_title)
+        used_episodes = set()
+        resolved_episodes: List[int] = []
+        for idx, ep in enumerate(episodes, start=1):
+            final_ep = ep if (ep and ep not in used_episodes) else idx
+            used_episodes.add(final_ep)
+            resolved_episodes.append(final_ep)
+
+        pad_width = max(2, len(str(max(resolved_episodes, default=len(videos)))))
+        for info, ep in zip(videos, resolved_episodes):
+            base_name = info.extra.get('filename') or f'{info.video_id}.mp4'
+            prefix = f'{ep:0{pad_width}d}_'
+            info.extra.update({
+                'collection_id': collection_id,
+                'collection_title': collection_title,
+                'subdir': subdir,
+                'episode': ep,
+                'episode_prefix': prefix,
+                'filename': f'{prefix}{base_name}',
+                'preserve_filename': True,
+            })
+            if info.extra.get('image_folder'):
+                info.extra['image_folder'] = f'{prefix}{info.extra["image_folder"]}'
+
+        return CollectionInfo(
+            collection_id=collection_id,
+            title=collection_title,
+            videos=videos,
+            total_count=len(videos),
+        )
+
     def _get_profile_page(self, params: dict, cookies: dict, page: int, found: int) -> dict:
         # A status_code-only response is not an empty final page. It can occur
         # with an expired login or a temporary server restriction.
@@ -194,6 +289,47 @@ class DouyinPlatform(BasePlatform):
             '登录可能已失效或接口暂时受限，请重新扫码登录后重试。'
         )
 
+    def _get_collection_page(self, params: dict, cookies: dict, page: int, found: int) -> dict:
+        for attempt in range(3):
+            data = self._signed_get_json(api.API_MIX_AWEME, params, cookies)
+            if isinstance(data, dict):
+                status_code = data.get('status_code')
+                if status_code not in (0, None):
+                    status_msg = data.get('status_msg') or data.get('msg') or 'unknown'
+                    raise RuntimeError(f'合集接口错误: status_code={status_code}, {status_msg}')
+                if (
+                    'aweme_list' in data
+                    and (data['aweme_list'] is None or isinstance(data['aweme_list'], list))
+                    and data.get('has_more') in (0, 1, '0', '1', False, True)
+                ):
+                    return data
+            if attempt < 2:
+                time.sleep(attempt + 1)
+
+        raise RuntimeError(
+            f'合集第 {page} 页接口返回不完整，解析未完成（已找到 {found} 个视频）。'
+            '登录可能已失效或接口暂时受限，请重新扫码登录后重试。'
+        )
+
+    def _fetch_mix_title(self, collection_id: str, cookies: dict) -> str:
+        try:
+            data = self._signed_get_json(
+                api.API_MIX_DETAIL,
+                api.build_mix_detail_params(collection_id),
+                cookies,
+            )
+            mix_info = (data or {}).get('mix_info') or {}
+            name = str(mix_info.get('mix_name') or '').strip()
+            if name:
+                return name
+        except Exception:
+            pass
+        return ''
+
+    @staticmethod
+    def _extract_mix_meta(aweme: dict) -> tuple[str, Optional[int]]:
+        return aweme_parser.extract_mix_meta(aweme)
+
     def _signed_get_json(self, endpoint: str, params: dict, cookies: dict) -> dict:
         signed_params, headers = api.build_signed_request(params, cookies)
 
@@ -204,173 +340,31 @@ class DouyinPlatform(BasePlatform):
             timeout=15,
         )
         response.raise_for_status()
-        return response.json()
+        try:
+            return response.json()
+        except ValueError as exc:
+            text = (getattr(response, 'text', '') or '').strip()
+            if not text:
+                raise RuntimeError('接口返回为空，登录可能已失效或接口暂时受限') from exc
+            raise RuntimeError(
+                '接口返回非 JSON 内容，登录可能已失效或触发风控校验'
+            ) from exc
 
     def _video_info_from_aweme(self, detail: dict, fallback_video_id: str = '') -> VideoInfo:
-        video_id = str(detail.get('aweme_id') or fallback_video_id)
-        if not video_id:
-            raise Exception('Missing video ID')
-
-        desc = detail.get('desc') or 'untitled'
-        video_info = detail.get('video', {}) or {}
-        video_variants = self._extract_video_variants(video_info)
-        video_url = video_variants[0].url if video_variants else None
-        if not video_url:
-            raise Exception('No video download URL found')
-
-        music_info = detail.get('music', {}) or {}
-        audio_play = music_info.get('play_url', {}) or {}
-        audio_url = self._first_url(audio_play.get('url_list', []))
-
-        cover = video_info.get('cover') or video_info.get('origin_cover') or {}
-        cover_url = self._first_url(cover.get('url_list', []))
-
-        filename = f'{self.sanitize_filename(desc)}_{video_id}.mp4'
-        publish_time = self._extract_publish_time(detail)
-
-        return VideoInfo(
-            video_id=video_id,
-            title=desc,
-            video_url=video_url,
-            audio_url=audio_url,
-            cover_url=cover_url,
-            duration=video_info.get('duration'),
-            video_variants=video_variants,
-            extra={'filename': filename},
-            publish_time=publish_time,
+        return aweme_parser.video_info_from_aweme(
+            detail,
+            fallback_video_id=fallback_video_id,
+            sanitize_filename=self.sanitize_filename,
         )
-
-    def _extract_video_variants(self, video_info: dict) -> List[VideoVariant]:
-        variants: List[VideoVariant] = []
-        seen_urls = set()
-
-        for item in video_info.get('bit_rate', []) or []:
-            item = item or {}
-            play_addr = (item or {}).get('play_addr', {}) or {}
-            self._append_video_variant(variants, seen_urls, play_addr, item)
-
-        for key, label_hint in (
-            ('play_addr_h264', 'H.264'),
-            ('play_addr_bytevc1', 'H.265'),
-            ('play_addr', 'default'),
-        ):
-            play_addr = video_info.get(key, {}) or {}
-            self._append_video_variant(
-                variants,
-                seen_urls,
-                play_addr,
-                {'gear_name': label_hint},
-            )
-
-        variants.sort(
-            key=lambda item: (
-                item.height or 0,
-                item.bitrate or 0,
-                item.width or 0,
-                item.size or 0,
-            ),
-            reverse=True,
-        )
-        return variants
-
-    def _append_video_variant(
-        self,
-        variants: List[VideoVariant],
-        seen_urls: set,
-        play_addr: dict,
-        item: dict,
-    ) -> None:
-        url = self._first_url((play_addr or {}).get('url_list', []))
-        if not url or url in seen_urls:
-            return
-
-        width = self._to_int((play_addr or {}).get('width') or item.get('width'))
-        height = self._to_int((play_addr or {}).get('height') or item.get('height'))
-        bitrate = self._to_int(
-            item.get('bit_rate')
-            or item.get('bitrate')
-            or (play_addr or {}).get('bit_rate')
-            or (play_addr or {}).get('bitrate')
-        )
-        size = self._to_int((play_addr or {}).get('data_size') or item.get('data_size'))
-        quality = str(
-            item.get('gear_name')
-            or item.get('quality_type')
-            or item.get('video_quality')
-            or ''
-        )
-
-        variants.append(
-            VideoVariant(
-                label=self._build_variant_label(width, height, bitrate, quality, size),
-                url=url,
-                width=width,
-                height=height,
-                bitrate=bitrate,
-                quality=quality or None,
-                size=size,
-            )
-        )
-        seen_urls.add(url)
-
-    @staticmethod
-    def _build_variant_label(
-        width: Optional[int],
-        height: Optional[int],
-        bitrate: Optional[int],
-        quality: str,
-        size: Optional[int],
-    ) -> str:
-        parts = []
-        if height:
-            parts.append(f'{height}p')
-        elif width:
-            parts.append(f'{width}px')
-        elif quality:
-            parts.append(quality)
-        else:
-            parts.append('default')
-
-        if bitrate:
-            parts.append(f'{round(bitrate / 1000)} kbps')
-        if size:
-            parts.append(f'{size / 1024 / 1024:.1f} MB')
-        if quality and quality not in parts:
-            parts.append(quality)
-
-        return ' / '.join(parts)
 
     @staticmethod
     def _to_int(value) -> Optional[int]:
-        try:
-            if value is None or value == '':
-                return None
-            return int(value)
-        except (TypeError, ValueError):
-            return None
+        return aweme_parser.to_int(value)
 
-    @classmethod
-    def _extract_publish_time(cls, detail: dict) -> Optional[int]:
-        for key in ('create_time', 'createTime', 'publish_time', 'publishTime'):
-            timestamp = cls._to_int((detail or {}).get(key))
-            if timestamp is None:
-                continue
-            if timestamp > 10_000_000_000:
-                timestamp = timestamp // 1000
-            return timestamp
-        return None
+    @staticmethod
+    def _extract_publish_time(detail: dict) -> Optional[int]:
+        return aweme_parser.extract_publish_time(detail)
 
     @staticmethod
     def _is_top_aweme(detail: dict) -> bool:
-        try:
-            return int((detail or {}).get('is_top') or 0) == 1
-        except (TypeError, ValueError):
-            return False
-
-    @staticmethod
-    def _first_url(urls):
-        if isinstance(urls, list) and urls:
-            return urls[0]
-        if isinstance(urls, str) and urls:
-            return urls
-        return None
+        return aweme_parser.is_top_aweme(detail)

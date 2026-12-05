@@ -16,8 +16,20 @@ class VideoVariant:
 
 
 @dataclass
+class ImageItem:
+    """A downloadable image item with optional Live Photo video stream."""
+    url: str
+    backup_urls: List[str] = field(default_factory=list)
+    live_video_url: Optional[str] = None
+    live_video_backup_urls: List[str] = field(default_factory=list)
+    width: Optional[int] = None
+    height: Optional[int] = None
+    ext: str = '.jpg'
+
+
+@dataclass
 class VideoInfo:
-    """Platform-agnostic video metadata returned by get_video_info()."""
+    """Platform-agnostic video/image metadata returned by get_video_info()."""
     video_id: str
     title: str
     video_url: str
@@ -25,8 +37,18 @@ class VideoInfo:
     cover_url: Optional[str] = None
     duration: Optional[int] = None
     video_variants: List[VideoVariant] = field(default_factory=list)
+    images: List[ImageItem] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
     publish_time: Optional[int] = None
+
+
+@dataclass
+class CollectionInfo:
+    """Platform-agnostic collection/playlist metadata returned by get_collection_videos()."""
+    collection_id: str
+    title: str
+    videos: List[VideoInfo] = field(default_factory=list)
+    total_count: Optional[int] = None
 
 
 class BasePlatform(ABC):
@@ -93,3 +115,16 @@ class BasePlatform(ABC):
     ) -> List[VideoInfo]:
         """Fetch all downloadable videos for a creator/profile."""
         raise NotImplementedError(f'{self.display_name} does not support profile parsing')
+
+    def extract_collection_id(self, url: str) -> Optional[str]:
+        """Parse a collection/mix/playlist ID from a supported collection URL."""
+        return None
+
+    def get_collection_videos(
+        self,
+        collection_id: str,
+        cookies: dict,
+        progress_callback: Optional[Callable[[int, int, bool], None]] = None,
+    ) -> CollectionInfo:
+        """Fetch all downloadable videos in a collection/playlist in order."""
+        raise NotImplementedError(f'{self.display_name} does not support collection parsing')

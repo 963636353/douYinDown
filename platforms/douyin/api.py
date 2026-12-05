@@ -12,6 +12,8 @@ _USER_AGENT = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
 
 API_DETAIL = 'https://www.douyin.com/aweme/v1/web/aweme/detail/'
 API_USER_POST = 'https://www.douyin.com/aweme/v1/web/aweme/post/'
+API_MIX_AWEME = 'https://www.douyin.com/aweme/v1/web/mix/aweme/'
+API_MIX_DETAIL = 'https://www.douyin.com/aweme/v1/web/mix/detail/'
 
 # douyin_web SecSDK 项目常量；不是用户或商户密钥。
 _WEB_SIGN_SALT = 'A96D855A08C0A9707F8BEF0D9A527E4E'
@@ -137,6 +139,34 @@ def build_user_post_params(
         'sec_user_id': sec_user_id,
         'msToken': _gen_ms_token(),
     }
+
+
+def build_mix_aweme_params(
+    mix_id: str,
+    cursor: int = 0,
+    count: int = 20,
+) -> dict:
+    """Build the query parameters for the Douyin collection/mix aweme list API."""
+    params = build_params('')
+    params.pop('aweme_id', None)
+    params.update({
+        'mix_id': str(mix_id),
+        'cursor': str(cursor),
+        'count': str(count),
+        'msToken': _gen_ms_token(),
+    })
+    return params
+
+
+def build_mix_detail_params(mix_id: str) -> dict:
+    """Build the query parameters for the Douyin collection/mix detail API."""
+    params = build_params('')
+    params.pop('aweme_id', None)
+    params.update({
+        'mix_id': str(mix_id),
+        'msToken': _gen_ms_token(),
+    })
+    return params
 
 
 def _gen_ms_token() -> str:

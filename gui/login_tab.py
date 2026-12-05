@@ -15,6 +15,13 @@ from qfluentwidgets import (
 
 from core.browser_login import perform_browser_login
 from core.cookie_manager import clear_cookies, load_cookies
+from gui.compact_style import (
+    CARD_MARGINS,
+    CARD_SPACING,
+    PAGE_MARGINS,
+    PAGE_SPACING,
+    apply_compact_style,
+)
 
 
 class LoginTab(QWidget):
@@ -41,14 +48,14 @@ class LoginTab(QWidget):
 
     def _build_ui(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(26, 22, 26, 18)
-        root.setSpacing(14)
+        root.setContentsMargins(*PAGE_MARGINS)
+        root.setSpacing(PAGE_SPACING)
 
         status_card = CardWidget(self)
         status_layout = QGridLayout(status_card)
-        status_layout.setContentsMargins(18, 16, 18, 18)
-        status_layout.setHorizontalSpacing(12)
-        status_layout.setVerticalSpacing(12)
+        status_layout.setContentsMargins(*CARD_MARGINS)
+        status_layout.setHorizontalSpacing(CARD_SPACING)
+        status_layout.setVerticalSpacing(CARD_SPACING)
 
         self.status_value = StrongBodyLabel('未知', status_card)
         self.cookie_path_value = BodyLabel(self._cookie_path(), status_card)
@@ -61,8 +68,8 @@ class LoginTab(QWidget):
 
         action_card = CardWidget(self)
         action_layout = QHBoxLayout(action_card)
-        action_layout.setContentsMargins(18, 16, 18, 18)
-        action_layout.setSpacing(10)
+        action_layout.setContentsMargins(*CARD_MARGINS)
+        action_layout.setSpacing(CARD_SPACING)
 
         self.login_btn = PrimaryPushButton(FIF.FINGERPRINT, '浏览器扫码登录', action_card)
         self.login_btn.clicked.connect(self._start_login)
@@ -78,8 +85,8 @@ class LoginTab(QWidget):
 
         hint_card = CardWidget(self)
         hint_layout = QVBoxLayout(hint_card)
-        hint_layout.setContentsMargins(18, 16, 18, 18)
-        hint_layout.setSpacing(10)
+        hint_layout.setContentsMargins(*CARD_MARGINS)
+        hint_layout.setSpacing(CARD_SPACING)
         hint_layout.addWidget(StrongBodyLabel('使用说明', hint_card))
         hints = (
             '1. 点击“浏览器扫码登录”按钮\n'
@@ -95,6 +102,7 @@ class LoginTab(QWidget):
         hint_layout.addWidget(self.chrome_download_btn, 0, Qt.AlignLeft)
         root.addWidget(hint_card)
         root.addStretch(1)
+        apply_compact_style(self)
 
     def _cookie_path(self):
         if not self.platform:
@@ -192,6 +200,7 @@ class LoginTab(QWidget):
         dialog = MessageBox('确认', '确定要清除 Cookie 吗？需要重新登录才能使用。', self.window())
         dialog.yesButton.setText('确定')
         dialog.cancelButton.setText('取消')
+        apply_compact_style(dialog)
         if not dialog.exec():
             return
 
@@ -203,6 +212,7 @@ class LoginTab(QWidget):
         dialog = MessageBox(title, content, self.window())
         dialog.hideCancelButton()
         dialog.yesButton.setText('知道了')
+        apply_compact_style(dialog)
         dialog.exec()
 
     def get_cookies(self):

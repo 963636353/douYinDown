@@ -43,7 +43,9 @@ def main():
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
 
     app = QApplication(sys.argv)
-    app.setFont(QFont('Microsoft YaHei', 9))
+    base_font = QFont('Microsoft YaHei')
+    base_font.setPixelSize(12)
+    app.setFont(base_font)
 
     platforms = [
         DouyinPlatform(),
