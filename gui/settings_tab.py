@@ -32,7 +32,6 @@ DEFAULT_CONFIG = {
     'proxy_enabled': False,
     'proxy_url': '',
     'max_concurrent': 2,
-    'download_cover': False,
     'open_folder_after': False,
 }
 
@@ -75,19 +74,15 @@ class SettingsTab(QWidget):
         browse_btn.clicked.connect(self._browse_dir)
         download_layout.addWidget(browse_btn, 0, 2)
 
-        self.cover_check = CheckBox('下载封面图片', download_card)
-        self.cover_check.setChecked(self.config.get('download_cover', False))
-        download_layout.addWidget(self.cover_check, 1, 1, 1, 2)
-
         self.open_check = CheckBox('下载完成打开所在文件夹', download_card)
         self.open_check.setChecked(self.config.get('open_folder_after', False))
-        download_layout.addWidget(self.open_check, 2, 1, 1, 2)
+        download_layout.addWidget(self.open_check, 1, 1, 1, 2)
 
-        download_layout.addWidget(BodyLabel('并发下载数:', download_card), 3, 0, Qt.AlignRight)
+        download_layout.addWidget(BodyLabel('并发下载数:', download_card), 2, 0, Qt.AlignRight)
         self.concurrent_spin = SpinBox(download_card)
         self.concurrent_spin.setRange(1, 10)
         self.concurrent_spin.setValue(self.config.get('max_concurrent', 2))
-        download_layout.addWidget(self.concurrent_spin, 3, 1, Qt.AlignLeft)
+        download_layout.addWidget(self.concurrent_spin, 2, 1, Qt.AlignLeft)
         download_layout.setColumnStretch(1, 1)
         root.addWidget(download_card)
 
@@ -138,7 +133,10 @@ class SettingsTab(QWidget):
         try:
             with open(CONFIG_PATH, encoding='utf-8') as file:
                 loaded = json.load(file)
-                self.config.update(loaded)
+                if isinstance(loaded, dict):
+                    self.config.update(
+                        {k: v for k, v in loaded.items() if k in DEFAULT_CONFIG}
+                    )
         except (FileNotFoundError, json.JSONDecodeError):
             pass
 
@@ -148,7 +146,6 @@ class SettingsTab(QWidget):
             'proxy_enabled': self.proxy_enable_check.isChecked(),
             'proxy_url': self.proxy_entry.text(),
             'max_concurrent': self.concurrent_spin.value(),
-            'download_cover': self.cover_check.isChecked(),
             'open_folder_after': self.open_check.isChecked(),
         }
         try:

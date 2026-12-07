@@ -58,7 +58,7 @@ main.py                         — entry point: registers platforms, launches G
 │   ├── error_widgets.py        — ParseNoticeBanner, ParseFailureDialog, DownloadErrorDialog
 │   ├── compact_style.py        — compact spacing/sizing & light/dark theme helpers
 │   ├── login_tab.py            — QR login & cookie management
-│   ├── settings_tab.py         — config.json editor (dir, proxy, concurrency, cover)
+│   ├── settings_tab.py         — config.json editor (dir, proxy, concurrency)
 │   ├── about_tab.py            — version, author contact, computer ID, tutorial links
 │   ├── authorization_tab.py    — background authorization check & download stats reporting
 │   ├── payment_dialog.py       — expired-license plan selection & QR payment dialog

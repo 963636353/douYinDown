@@ -118,6 +118,7 @@ class DownloadTab(QWidget):
         self._summary_shown = False
         self._dl_progress = {}
         self._download_success_dirs = []
+        self._download_success_paths = []
         self._download_batch_label = '全部下载'
         self._batch_failed_diagnoses = []
         self._pending_collections = []
@@ -616,6 +617,7 @@ class DownloadTab(QWidget):
         self._summary_shown = False
         self._dl_progress = {iid: {'down': 0, 'total': 0} for iid in iids}
         self._download_success_dirs = []
+        self._download_success_paths = []
         self._download_batch_label = batch_label
         self._batch_failed_diagnoses = []
         self._set_download_buttons_enabled(False)
@@ -732,6 +734,8 @@ class DownloadTab(QWidget):
         self.download_list.update_status(iid, STATUS_DONE, '100%')
         self._done_count += 1
         self._success_count += 1
+        if filepath:
+            self._download_success_paths.append(filepath)
         download_dir = filepath if os.path.isdir(filepath) else os.path.dirname(filepath)
         if download_dir and download_dir not in self._download_success_dirs:
             self._download_success_dirs.append(download_dir)
@@ -797,37 +801,70 @@ class DownloadTab(QWidget):
             return
         self._start_download_batch([iid], '失败重试', renumber=False)
 
+    def _resolve_download_open_target(self):
+        if not self._download_success_dirs:
+            return '', ''
+        display_dir = (
+            self._download_success_dirs[0]
+            if len(self._download_success_dirs) == 1
+            else self._download_dir_from_settings()
+        )
+        display_dir = os.path.normpath(display_dir) if display_dir else ''
+        if len(self._download_success_paths) == 1:
+            single_path = os.path.normpath(self._download_success_paths[0])
+            if os.path.isfile(single_path):
+                return display_dir, single_path
+        return display_dir, display_dir
+
     def _finish_download_batch(self, status_text):
         self._set_download_buttons_enabled(True)
         self.progress_panel.set_progress(100, status_text)
         if self._summary_shown:
             return
         self._summary_shown = True
-        self._show_download_summary(
+        display_dir, open_target = self._resolve_download_open_target()
+        opened_from_dialog = self._show_download_summary(
             self._total_count,
             self._success_count,
             self._failed_count,
+            display_dir=display_dir,
         )
-        if self.settings_getter().get('open_folder_after') and self._download_success_dirs:
-            folder_to_open = (
-                self._download_success_dirs[0]
-                if len(self._download_success_dirs) == 1
-                else self._download_dir_from_settings()
-            )
-            self.open_folder_requested.emit(folder_to_open)
+        if open_target and (
+            opened_from_dialog or self.settings_getter().get('open_folder_after')
+        ):
+            self.open_folder_requested.emit(open_target)
 
-    def _show_download_summary(self, total, success, failed):
+    def _show_download_summary(self, total, success, failed, display_dir=''):
+        if success == 0 and failed > 0:
+            title = '下载失败'
+        elif success > 0 and failed > 0:
+            title = '下载完成（部分失败）'
+        else:
+            title = '下载完成'
+
         lines = [f'此次下载任务 {total} 个', f'成功 {success} 个', f'失败 {failed} 个']
+        if success > 0 and display_dir:
+            lines.append(f'保存位置：{display_dir}')
         if failed > 0 and self._batch_failed_diagnoses:
             _headline, detail, _act, _lbl = summarize_failures(self._batch_failed_diagnoses)
             lines.append('')
             lines.append(detail)
             lines.append('提示：双击或右键列表中的“失败”项可查看单条详细原因。')
-        dialog = MessageBox('下载完成', '\n'.join(lines), self.window())
-        dialog.hideCancelButton()
-        dialog.yesButton.setText('确定')
-        apply_compact_style(dialog)
-        dialog.exec()
+
+        dialog = MessageBox(title, '\n'.join(lines), self.window())
+        can_open = bool(success > 0 and display_dir)
+        try:
+            if can_open:
+                dialog.yesButton.setText('打开所在文件夹')
+                dialog.cancelButton.setText('确定')
+            else:
+                dialog.hideCancelButton()
+                dialog.yesButton.setText('确定')
+            apply_compact_style(dialog)
+            accepted = bool(dialog.exec())
+        finally:
+            dialog.deleteLater()
+        return bool(can_open and accepted)
 
     def _clear_completed(self):
         self.download_list.remove_completed(STATUS_DONE)
@@ -840,8 +877,17 @@ class DownloadTab(QWidget):
     def _open_folder(self, path):
         import subprocess
 
-        if path:
-            subprocess.Popen(['explorer', os.path.normpath(path)])
+        if not path:
+            return
+        norm_path = os.path.normpath(path)
+        if os.path.isfile(norm_path):
+            subprocess.Popen(['explorer', '/select,', norm_path])
+        elif os.path.exists(norm_path):
+            subprocess.Popen(['explorer', norm_path])
+        else:
+            parent = os.path.dirname(norm_path)
+            if parent and os.path.exists(parent):
+                subprocess.Popen(['explorer', parent])
 
     def _show_error(self, title, content):
         InfoBar.error(

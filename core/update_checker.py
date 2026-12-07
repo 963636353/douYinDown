@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import requests
 
 
-APP_VERSION = '20261020'
+APP_VERSION = '20261207'
 UPDATE_CHECK_URL = (
     'https://douyindown.secs.cc/videoDown.txt'
 )

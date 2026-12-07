@@ -182,7 +182,6 @@ CLI 版本主要面向单链接交互下载；GUI 版本功能更完整，推荐
   "proxy_enabled": false,
   "proxy_url": "",
   "max_concurrent": 2,
-  "download_cover": false,
   "open_folder_after": false
 }
 ```
@@ -195,7 +194,6 @@ CLI 版本主要面向单链接交互下载；GUI 版本功能更完整，推荐
 | `proxy_enabled` | 代理开关，目前仅保存设置，未接入下载和抖音 API 请求。 |
 | `proxy_url` | 代理地址，目前请求层尚未实际读取该字段。 |
 | `max_concurrent` | 并发下载数量。 |
-| `download_cover` | 封面下载开关，目前代码已解析 `cover_url`，但 GUI 下载流程尚未接入封面保存。 |
 | `open_folder_after` | 整批任务结束、确认结果后，打开第一个成功下载所在的目录；没有成功下载则不打开。 |
 
 ### 支付与授权连接
@@ -543,7 +541,7 @@ GUI 登录失败时会弹出最后一条错误信息，完整运行日志位于 
 
 - 当前主要按 Windows 环境实现，旧版 CLI 的 ChromeDriver 自动下载路径使用 Windows 版本。
 - 抖音接口和风控策略可能变化，项目可用性依赖当前 Web API、Cookie 和签名逻辑。
-- 代理设置和封面下载开关目前已经出现在配置与 UI 中，但下载请求和封面保存逻辑尚未完整接入。
+- 代理设置目前已经出现在配置与 UI 中，但下载请求和 API 请求尚未完整接入。
 - GUI 当前只注册了抖音平台；其他平台需要按 `BasePlatform` 接口自行扩展。
 - 打包脚本面向 Windows/PyInstaller。分发包附带 Playwright 运行组件，扫码时使用本机 Edge 或 Chrome。
 

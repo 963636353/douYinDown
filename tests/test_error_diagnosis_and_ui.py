@@ -200,6 +200,75 @@ class ErrorFeedbackGuiTests(unittest.TestCase):
         finally:
             tab.close()
 
+    def test_download_summary_dialog_open_folder_and_failure_states(self):
+        import tempfile
+        from core import update_checker
+        from gui.about_tab import AboutTab
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video_path = os.path.join(tmpdir, 'demo.mp4')
+            with open(video_path, 'wb') as handle:
+                handle.write(b'ok')
+
+            settings = {'download_dir': tmpdir, 'open_folder_after': True}
+            tab = DownloadTab(None, [], lambda _m: None, lambda: dict(settings))
+            opened_targets = []
+            tab.open_folder_requested.disconnect()
+            tab.open_folder_requested.connect(opened_targets.append)
+            try:
+                captured = {}
+
+                def fake_exec_accept(dialog_self):
+                    captured['title'] = dialog_self.titleLabel.text()
+                    captured['content'] = dialog_self.contentLabel.text()
+                    captured['yes'] = dialog_self.yesButton.text()
+                    captured['cancel'] = dialog_self.cancelButton.text()
+                    captured['cancel_hidden'] = dialog_self.cancelButton.isHidden()
+                    return True
+
+                with patch('gui.download_tab.MessageBox.exec', fake_exec_accept):
+                    tab._total_count = 1
+                    tab._success_count = 1
+                    tab._failed_count = 0
+                    tab._download_success_dirs = [tmpdir]
+                    tab._download_success_paths = [video_path]
+                    tab._summary_shown = False
+                    tab._finish_download_batch('全部下载完成 (1 个)')
+
+                self.assertEqual(captured['title'], '下载完成')
+                self.assertIn(f'保存位置：{os.path.normpath(tmpdir)}', captured['content'])
+                self.assertEqual(captured['yes'], '打开所在文件夹')
+                self.assertEqual(captured['cancel'], '确定')
+                self.assertFalse(captured['cancel_hidden'])
+                self.assertEqual(opened_targets, [os.path.normpath(video_path)])
+
+                opened_targets.clear()
+                captured.clear()
+                with patch('gui.download_tab.MessageBox.exec', fake_exec_accept):
+                    tab._total_count = 1
+                    tab._success_count = 0
+                    tab._failed_count = 1
+                    tab._download_success_dirs = []
+                    tab._download_success_paths = []
+                    tab._batch_failed_diagnoses = [diagnose_download_error('HTTP 403')]
+                    tab._summary_shown = False
+                    tab._finish_download_batch('下载完成 (1 个)')
+
+                self.assertEqual(captured['title'], '下载失败')
+                self.assertNotIn('保存位置：', captured['content'])
+                self.assertEqual(captured['yes'], '确定')
+                self.assertTrue(captured['cancel_hidden'])
+                self.assertEqual(opened_targets, [])
+            finally:
+                tab.close()
+
+        with patch.object(update_checker, 'APP_VERSION', '20990101'):
+            about = AboutTab(None)
+            try:
+                self.assertEqual(about.version_label.text(), '版本号：20990101')
+            finally:
+                about.close()
+
 
 if __name__ == '__main__':
     unittest.main()
