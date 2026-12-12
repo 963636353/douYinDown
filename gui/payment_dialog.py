@@ -1,13 +1,40 @@
 """到期提示、套餐选择与扫码支付共用一个窗口。"""
 
 from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtWidgets import QButtonGroup, QGridLayout, QLabel, QWidget
-from qfluentwidgets import BodyLabel, MessageBoxBase, PrimaryPushButton, PushButton, StrongBodyLabel, TogglePushButton
+from PyQt5.QtWidgets import (
+    QButtonGroup,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+from qfluentwidgets import (
+    BodyLabel,
+    CaptionLabel,
+    CardWidget,
+    MessageBoxBase,
+    PrimaryPushButton,
+    PushButton,
+    StrongBodyLabel,
+    TextBrowser,
+    TogglePushButton,
+    isDarkTheme,
+)
 
+from core.changelog import render_changelog_html
 from payment_kit import PaymentError
 from payment_kit.qt import BuyDialog, PayThread, background_request, format_plan_name
 from gui.about_tab import AUTHOR_WECHAT
 from gui.compact_style import apply_compact_style
+
+_VALUE_PILLS = (
+    '✓ 持续跟进接口更新',
+    '✓ 纯净无广告本地运行',
+    '✓ 遇到问题可以联系作者',
+)
 
 
 class AuthorizationDialog(MessageBoxBase):
@@ -23,31 +50,40 @@ class AuthorizationDialog(MessageBoxBase):
         self._busy = False
         self._finishing = False
         self._plans = {}
-        self.title = StrongBodyLabel("使用期限已到期", self)
-        self.hint = BodyLabel("请选择套餐继续使用，付款后会自动继续本次下载。", self)
-        self.hint.setWordWrap(True)
+        self._dark = isDarkTheme()
+        self.title = StrongBodyLabel("免费试用已结束 · 感谢使用青柠视频下载", self)
+        self.title.setStyleSheet(
+            f"font-size: 16px; font-weight: 700; color: {'#F3F4F6' if self._dark else '#111827'};"
+        )
+        self.intro_section = self._build_intro_section()
+        self.plan_header = StrongBodyLabel("选择授权套餐", self)
         self.plan_widget = QWidget(self)
+        self.plan_widget.setStyleSheet("background: transparent;")
         self.plan_layout = QGridLayout(self.plan_widget)
         self.plan_layout.setContentsMargins(0, 0, 0, 0)
         self.plan_layout.setSpacing(10)
         self.plan_group = QButtonGroup(self)
         self.plan_group.setExclusive(True)
-        self.buy_button = PrimaryPushButton("立即支付", self)
+        self.buy_button = PrimaryPushButton("立即支付（微信扫码）", self)
+        self.buy_button.setMinimumHeight(34)
         self.buy_button.clicked.connect(self.create_order)
         self.order_label = BodyLabel("", self)
         self.qr_label = QLabel(self)
         self.qr_label.setAlignment(Qt.AlignCenter)
         self.qr_label.setFixedHeight(200)
-        self.status_label = BodyLabel("正在加载套餐…", self)
+        self.status_label = CaptionLabel("正在加载套餐…", self)
         self.status_label.setWordWrap(True)
-        self.status_label.setMinimumHeight(36)
-        self.contact = BodyLabel(f"支付或授权异常，请联系作者微信：{AUTHOR_WECHAT}。", self)
+        self.status_label.setMinimumHeight(22)
+        self.status_label.setStyleSheet(f"color: {'#D1D5DB' if self._dark else '#4B5563'};")
+        self.contact = CaptionLabel(f"作者微信：{AUTHOR_WECHAT}。", self)
         self.contact.setWordWrap(True)
-        self.viewLayout.setContentsMargins(20, 16, 20, 16)
+        self.contact.setStyleSheet(f"color: {'#9CA3AF' if self._dark else '#6B7280'};")
+        self.viewLayout.setContentsMargins(20, 14, 20, 12)
         self.viewLayout.setSpacing(8)
-        for widget in (self.title, self.hint, self.plan_widget, self.buy_button,
-                       self.order_label, self.qr_label, self.status_label, self.contact):
+        for widget in (self.title, self.intro_section, self.plan_header, self.plan_widget,
+                       self.buy_button, self.order_label, self.qr_label, self.status_label, self.contact):
             self.viewLayout.addWidget(widget)
+        self.viewLayout.setStretchFactor(self.intro_section, 1)
         self.order_label.hide()
         self.qr_label.hide()
         self.yesButton.setText("刷新状态")
@@ -58,13 +94,122 @@ class AuthorizationDialog(MessageBoxBase):
         self.change_button.hide()
         self.buttonLayout.insertWidget(1, self.change_button, 1)
         self.cancelButton.setText("关闭")
-        self.widget.setMinimumWidth(480)
+        self.widget.setMinimumWidth(540)
         apply_compact_style(self)
+        self._style_changelog_view()
+        self._style_secondary_yes_button()
         self.finish_timer = QTimer(self)
         self.finish_timer.setSingleShot(True)
         self.finish_timer.timeout.connect(self._continue_download)
         self._sync_controls()
         QTimer.singleShot(0, self.load_plans)
+
+    def _build_intro_section(self):
+        section = QWidget(self)
+        section.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(section)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+
+        self.hint = BodyLabel(
+            "抖音、B站接口经常调整，网上免费工具易失效或夹带广告。"
+            "青柠坚持纯净无广告、本地运行，并由作者长期维护更新。",
+            section,
+        )
+        self.hint.setWordWrap(True)
+        self.hint.setStyleSheet(f"color: {'#D1D5DB' if self._dark else '#4B5563'};")
+        layout.addWidget(self.hint)
+
+        pills_row = QWidget(section)
+        pills_row.setStyleSheet("background: transparent;")
+        pills_layout = QHBoxLayout(pills_row)
+        pills_layout.setContentsMargins(0, 0, 0, 0)
+        pills_layout.setSpacing(6)
+        pill_style = (
+            "QLabel { background-color: rgba(76, 194, 255, 0.14); color: #7DD3FC; "
+            "border: 1px solid rgba(76, 194, 255, 0.28); border-radius: 10px; "
+            "padding: 2px 10px; font-size: 11px; font-weight: 500; }"
+            if self._dark else
+            "QLabel { background-color: #EEF6FC; color: #0067B8; "
+            "border: 1px solid #CBE4F9; border-radius: 10px; "
+            "padding: 2px 10px; font-size: 11px; font-weight: 500; }"
+        )
+        for text in _VALUE_PILLS:
+            pill = QLabel(text, pills_row)
+            pill.setStyleSheet(pill_style)
+            pills_layout.addWidget(pill)
+        pills_layout.addStretch(1)
+        layout.addWidget(pills_row)
+        self.changelog_card = self._build_changelog_card(section)
+        layout.addWidget(self.changelog_card, 1)
+        return section
+
+    def _build_changelog_card(self, parent):
+        card = CardWidget(parent)
+        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        cl_layout = QVBoxLayout(card)
+        cl_layout.setContentsMargins(14, 12, 14, 12)
+        cl_layout.setSpacing(8)
+
+        cl_head = QHBoxLayout()
+        cl_head.setContentsMargins(0, 0, 0, 0)
+        cl_title = StrongBodyLabel("近期更新记录", card)
+        cl_badge = CaptionLabel("持续维护 · 向下滚动查看更多", card)
+        cl_badge.setStyleSheet(f"color: {'#9CA3AF' if self._dark else '#6B7280'};")
+        cl_head.addWidget(cl_title)
+        cl_head.addStretch(1)
+        cl_head.addWidget(cl_badge)
+        cl_layout.addLayout(cl_head)
+
+        self.changelog_view = TextBrowser(card)
+        self.changelog_view.document().setDocumentMargin(4)
+        self.changelog_view.setHtml(render_changelog_html(dark=self._dark))
+        self.changelog_view.setOpenLinks(False)
+        self.changelog_view.setOpenExternalLinks(False)
+        self.changelog_view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.changelog_view.setMinimumHeight(88)
+        self.changelog_view.setMaximumHeight(148)
+        self.changelog_view.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.changelog_view.setFrameShape(QFrame.NoFrame)
+        if hasattr(self.changelog_view, "layer"):
+            self.changelog_view.layer.hide()
+        cl_layout.addWidget(self.changelog_view, 1)
+        return card
+
+    def _style_changelog_view(self):
+        if self._dark:
+            qss = (
+                "TextBrowser { background-color: rgba(255, 255, 255, 0.04);"
+                " border: 1px solid rgba(255, 255, 255, 0.10);"
+                " border-radius: 6px; padding: 6px 8px; }"
+            )
+        else:
+            qss = (
+                "TextBrowser { background-color: rgba(255, 255, 255, 0.92);"
+                " border: 1px solid rgba(0, 0, 0, 0.08);"
+                " border-radius: 6px; padding: 6px 8px; }"
+            )
+        self.changelog_view.setStyleSheet(qss)
+
+    def _style_secondary_yes_button(self):
+        if self._dark:
+            self.yesButton.setStyleSheet(
+                "QPushButton { background-color: rgba(255,255,255,0.08); color: #F3F4F6;"
+                " border: 1px solid rgba(255,255,255,0.14); border-radius: 5px; }"
+                "QPushButton:hover { background-color: rgba(255,255,255,0.12); }"
+            )
+        else:
+            self.yesButton.setStyleSheet(
+                "QPushButton { background-color: rgba(255,255,255,0.75); color: #1F2937;"
+                " border: 1px solid rgba(0,0,0,0.09); border-radius: 5px; }"
+                "QPushButton:hover { background-color: rgba(249,249,249,0.95); }"
+            )
+
+    def _set_selection_visible(self, visible: bool):
+        self.intro_section.setVisible(visible)
+        self.plan_header.setVisible(visible)
+        self.plan_widget.setVisible(visible)
+        self.buy_button.setVisible(visible)
 
     def _sync_controls(self):
         ready = not (self._closed or self._busy or self._finishing)
@@ -92,17 +237,18 @@ class AuthorizationDialog(MessageBoxBase):
                 self.plan_layout.removeWidget(button)
                 button.deleteLater()
             self._plans.clear()
+            cols = 4 if len(plans) == 4 else 3
             for index, plan in enumerate(plans):
                 name = format_plan_name(plan)
                 button = TogglePushButton(f"{name}\n￥{plan.get('price', '?')}", self.plan_widget)
-                button.setMinimumHeight(56)
+                button.setMinimumHeight(48)
                 apply_compact_style(button)
                 self.plan_group.addButton(button, index)
-                self.plan_layout.addWidget(button, index // 3, index % 3)
+                self.plan_layout.addWidget(button, index // cols, index % cols)
                 self._plans[index] = plan
             if plans:
                 self.plan_group.button(0).setChecked(True)
-                self.status_label.setText("选择套餐后点击“立即支付”。")
+                self.status_label.setText("选择套餐后点击“立即支付”，付款完成后将自动继续本次下载，无需重新解析。")
             else:
                 self.status_label.setText("暂无可购买的套餐，请稍后刷新状态或联系客服。")
         except PaymentError as exc:
@@ -128,9 +274,7 @@ class AuthorizationDialog(MessageBoxBase):
             selected = self.plan_group.checkedButton().text().replace("\n", " · ")
             self.order_label.setText("已选套餐：" + selected)
             self.order_label.show()
-            self.hint.hide()
-            self.plan_widget.hide()
-            self.buy_button.hide()
+            self._set_selection_visible(False)
             self.change_button.show()
             # 沿用已经验证过的二维码解析逻辑，不创建第二个购买窗口。
             try:
@@ -196,9 +340,7 @@ class AuthorizationDialog(MessageBoxBase):
                 self.title.setText("授权已开通")
                 self.qr_label.clear()
                 self.qr_label.hide()
-                self.plan_widget.hide()
-                self.buy_button.hide()
-                self.hint.hide()
+                self._set_selection_visible(False)
                 self.status_label.setText("演示授权已生效，正在继续下载…" if data.get("demo") else "支付成功，正在继续下载…")
                 self.finish_timer.start(700)
             elif data.get("error"):
@@ -233,9 +375,7 @@ class AuthorizationDialog(MessageBoxBase):
         self.qr_label.hide()
         self.order_label.hide()
         self.change_button.hide()
-        self.hint.show()
-        self.plan_widget.show()
-        self.buy_button.show()
+        self._set_selection_visible(True)
         self.status_label.setText("请选择套餐。更换套餐不会撤销原订单；若已付款请先刷新状态。")
         self._sync_controls()
 

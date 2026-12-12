@@ -1,6 +1,6 @@
+import logging
 import os
 import threading
-import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time as datetime_time
@@ -23,9 +23,7 @@ from qfluentwidgets import (
     ComboBox,
     DateEdit,
     FluentIcon as FIF,
-    InfoBar,
-    InfoBarPosition,
-    MessageBox,
+    MessageBox,  # noqa: F401 - re-exported for test patch targets
     PrimaryPushButton,
     PushButton,
     RadioButton,
@@ -34,14 +32,24 @@ from qfluentwidgets import (
 )
 
 from core.cookie_manager import load_cookies
-from core.downloader import download_images, download_video
+from core.download_runner import (
+    build_platform_headers,
+    execute_media_download,
+    is_video_download,
+    make_throttled_progress_cb,
+    open_path_in_explorer,
+    renumber_download_items,
+    resolve_open_target,
+)
+from core.downloader import download_video
 from core.error_diagnosis import (
     ACTION_GO_LOGIN,
     ACTION_GO_SETTINGS,
     ACTION_RETRY_DOWNLOAD,
     ACTION_RETRY_PARSE,
+    ACTION_SWITCH_BILIBILI,
+    ACTION_SWITCH_DOUYIN,
     diagnose_download_error,
-    summarize_failures,
 )
 from core.parse_service import resolve_url_strict, run_batch_parse
 from core.paths import runtime_path
@@ -59,6 +67,11 @@ from gui.compact_style import (
     PAGE_MARGINS,
     PAGE_SPACING,
     apply_compact_style,
+)
+from gui.download_feedback import (
+    build_queue_item_spec,
+    show_download_summary_dialog,
+    show_toast,
 )
 from gui.error_widgets import DownloadErrorDialog, ParseFailureDialog, ParseNoticeBanner
 from gui.widgets import DownloadList, ProgressPanel
@@ -98,9 +111,14 @@ class DownloadTab(QWidget):
         authorization_check=None,
         download_success_callback=None,
         navigate_callback=None,
+        show_platform_selector=True,
+        object_name='downloadInterface',
+        switch_platform_callback=None,
     ):
         super().__init__(parent)
-        self.setObjectName('downloadInterface')
+        self.setObjectName(object_name)
+        self._show_platform_selector = show_platform_selector
+        self.switch_platform_callback = switch_platform_callback
         self.platforms = {p.name: p for p in platforms}
         self.platform_list = list(self.platforms.values())
         self.status_callback = status_callback
@@ -147,22 +165,40 @@ class DownloadTab(QWidget):
         root.setContentsMargins(*PAGE_MARGINS)
         root.setSpacing(PAGE_SPACING)
 
+        self._build_input_card(root)
+
+        self.parse_notice_banner = ParseNoticeBanner(self)
+        self.parse_notice_banner.action_triggered.connect(self._handle_notice_action)
+        self.parse_notice_banner.details_requested.connect(self._open_parse_failure_dialog)
+        root.addWidget(self.parse_notice_banner)
+
+        self._build_list_and_progress(root)
+
+    def _build_input_card(self, root):
         input_card = CardWidget(self)
         input_layout = QGridLayout(input_card)
         input_layout.setContentsMargins(*CARD_MARGINS)
         input_layout.setHorizontalSpacing(CARD_SPACING)
         input_layout.setVerticalSpacing(CARD_SPACING)
 
-        input_layout.addWidget(BodyLabel('平台:', input_card), 0, 0, Qt.AlignRight)
+        self.platform_label = BodyLabel('平台:', input_card)
         self.platform_combo = ComboBox(input_card)
         self.platform_combo.setMinimumWidth(96)
         names = [p.display_name for p in self.platform_list]
         self.platform_combo.addItems(names)
         if names:
             self.platform_combo.setCurrentText(names[0])
-        input_layout.addWidget(self.platform_combo, 0, 1)
 
-        input_layout.addWidget(BodyLabel('类型:', input_card), 0, 2, Qt.AlignRight)
+        col = 0
+        if self._show_platform_selector:
+            input_layout.addWidget(self.platform_label, 0, col, Qt.AlignRight)
+            input_layout.addWidget(self.platform_combo, 0, col + 1)
+            col += 2
+        else:
+            self.platform_label.hide()
+            self.platform_combo.hide()
+
+        input_layout.addWidget(BodyLabel('类型:', input_card), 0, col, Qt.AlignRight)
         media_box = QWidget(input_card)
         media_layout = QHBoxLayout(media_box)
         media_layout.setContentsMargins(0, 0, 0, 0)
@@ -175,9 +211,9 @@ class DownloadTab(QWidget):
         self.media_group.addButton(self.audio_radio)
         media_layout.addWidget(self.video_radio)
         media_layout.addWidget(self.audio_radio)
-        input_layout.addWidget(media_box, 0, 3)
+        input_layout.addWidget(media_box, 0, col + 1)
 
-        input_layout.addWidget(BodyLabel('\u753b\u8d28:', input_card), 0, 4, Qt.AlignRight)
+        input_layout.addWidget(BodyLabel('画质:', input_card), 0, col + 2, Qt.AlignRight)
         self.quality_combo = ComboBox(input_card)
         self.quality_combo.addItems([label for _, label in QUALITY_PREFERENCES])
         default_quality_index = next(
@@ -193,7 +229,7 @@ class DownloadTab(QWidget):
         self.quality_combo.currentIndexChanged.connect(self._apply_quality_to_pending_items)
         self.video_radio.toggled.connect(self._sync_quality_enabled)
         self.audio_radio.toggled.connect(self._sync_quality_enabled)
-        input_layout.addWidget(self.quality_combo, 0, 5, Qt.AlignLeft)
+        input_layout.addWidget(self.quality_combo, 0, col + 3, Qt.AlignLeft)
 
         filter_box = QWidget(input_card)
         filter_layout = QHBoxLayout(filter_box)
@@ -244,11 +280,7 @@ class DownloadTab(QWidget):
         self._sync_date_filter_enabled()
         root.addWidget(input_card)
 
-        self.parse_notice_banner = ParseNoticeBanner(self)
-        self.parse_notice_banner.action_triggered.connect(self._handle_notice_action)
-        self.parse_notice_banner.details_requested.connect(self._open_parse_failure_dialog)
-        root.addWidget(self.parse_notice_banner)
-
+    def _build_list_and_progress(self, root):
         list_card = CardWidget(self)
         list_layout = QVBoxLayout(list_card)
         list_layout.setContentsMargins(*CARD_MARGINS)
@@ -347,10 +379,17 @@ class DownloadTab(QWidget):
                 continue
 
             option = self._select_quality_option(data.get('quality_options'))
+            data['quality_preference'] = self._selected_quality_preference()
             url = option.get('url')
             if url:
                 data['video_url'] = url
                 data['quality_label'] = option.get('label', '')
+                if option.get('audio_url'):
+                    data['audio_url'] = option['audio_url']
+                if option.get('backup_urls') is not None:
+                    data['backup_urls'] = list(option.get('backup_urls') or [])
+                if option.get('audio_backup_urls') is not None:
+                    data['audio_backup_urls'] = list(option.get('audio_backup_urls') or [])
 
     @staticmethod
     def _safe_int(value):
@@ -411,66 +450,47 @@ class DownloadTab(QWidget):
 
         threading.Thread(target=_do_batch_parse, daemon=True).start()
 
+    def _selected_audio_format(self):
+        return 'mp3'
+
     def _add_item(self, info, platform):
-        dl_dir = self._download_dir_from_settings()
-        media_type = self._selected_media_type()
-        images = list(getattr(info, 'images', None) or [])
-        subdir = (info.extra.get('subdir') or '').strip()
-        target_dir = os.path.join(dl_dir, subdir) if subdir else dl_dir
-
-        if media_type == 'audio' and info.audio_url:
-            url = info.audio_url
-            ext = '.mp3'
-            quality_options = [{'label': '\u97f3\u9891', 'url': url}]
-            filename = info.extra.get('filename', f'{info.video_id}{ext}')
-            base = os.path.splitext(filename)[0]
-            filepath = os.path.join(target_dir, base + ext)
-            display_filename = f'[{subdir}] {base + ext}' if subdir else filename
-            item_media_type = 'audio'
-            preserve_filename = bool(info.extra.get('preserve_filename'))
-            item_images = []
-        elif images:
-            folder_name = info.extra.get('image_folder') or os.path.splitext(
-                info.extra.get('filename', info.video_id)
-            )[0]
-            filepath = os.path.join(target_dir, folder_name)
-            live_count = sum(1 for item in images if getattr(item, 'live_video_url', None))
-            tag = f'实况图 {len(images)}张/{live_count}动图' if live_count else f'图文 {len(images)}张'
-            display_filename = f'[{subdir}] [{tag}] {folder_name}' if subdir else f'[{tag}] {folder_name}'
-            url = images[0].url
-            quality_options = [{'label': tag, 'url': url}]
-            item_media_type = 'image'
-            preserve_filename = True
-            item_images = images
-        else:
-            quality_options = self._video_quality_options(info)
-            selected_quality = self._select_quality_option(quality_options)
-            url = selected_quality['url']
-            ext = '.mp4'
-            filename = info.extra.get('filename', f'{info.video_id}{ext}')
-            base = os.path.splitext(filename)[0]
-            filepath = os.path.join(target_dir, base + ext)
-            display_filename = f'[{subdir}] {base + ext}' if subdir else filename
-            item_media_type = info.extra.get('media_type', 'video')
-            preserve_filename = bool(info.extra.get('preserve_filename'))
-            item_images = []
-
+        spec = build_queue_item_spec(
+            info,
+            self._download_dir_from_settings(),
+            self._selected_media_type(),
+            self._selected_audio_format(),
+            self._video_quality_options,
+            self._select_quality_option,
+        )
         iid = str(uuid.uuid4())
         self.download_list.add_item(
             iid=iid,
-            filename=display_filename,
+            filename=spec['display_filename'],
             platform_name=platform.name,
             video_id=info.video_id,
-            video_url=url,
+            video_url=spec['video_url'],
             title=info.title,
-            filepath=filepath,
-            quality_options=quality_options,
+            filepath=spec['filepath'],
+            quality_options=spec['quality_options'],
         )
-        self.download_list.item_data[iid]['media_type'] = item_media_type
-        self.download_list.item_data[iid]['subdir'] = subdir
-        self.download_list.item_data[iid]['preserve_filename'] = preserve_filename
-        if item_images:
-            self.download_list.item_data[iid]['images'] = item_images
+        item = self.download_list.item_data[iid]
+        extra = spec['extra']
+        selected_quality = spec['selected_quality']
+        item['media_type'] = spec['media_type']
+        item['subdir'] = spec['subdir']
+        item['preserve_filename'] = spec['preserve_filename']
+        item['audio_format'] = spec['audio_format']
+        item['quality_preference'] = self._selected_quality_preference()
+        item['audio_url'] = selected_quality.get('audio_url') or info.audio_url or ''
+        item['backup_urls'] = list(selected_quality.get('backup_urls') or [])
+        item['audio_backup_urls'] = list(
+            selected_quality.get('audio_backup_urls') or extra.get('audio_backup_urls') or []
+        )
+        for key in ('lazy_resolve', 'bili_kind', 'bvid', 'cid', 'ep_id'):
+            if key in extra:
+                item[key] = extra[key]
+        if spec['images']:
+            item['images'] = spec['images']
 
     def _enqueue_collection(self, collection, platform):
         self._pending_collections.append((collection, platform))
@@ -532,13 +552,28 @@ class DownloadTab(QWidget):
         if self.navigate_callback is not None:
             self.navigate_callback(target)
 
+    def _login_navigation_target(self):
+        return 'login'
+
+    def _switch_to_other_platform(self, target_platform):
+        failed_urls = self._last_parse_result.failed_urls if self._last_parse_result else []
+        self.parse_notice_banner.hide()
+        if self.switch_platform_callback is not None:
+            self.switch_platform_callback(target_platform, failed_urls)
+        else:
+            self._navigate_to(target_platform)
+
     def _handle_notice_action(self, action_type):
         if action_type == ACTION_GO_LOGIN:
-            self._navigate_to('login')
+            self._navigate_to(self._login_navigation_target())
         elif action_type == ACTION_GO_SETTINGS:
             self._navigate_to('settings')
         elif action_type == ACTION_RETRY_PARSE:
             self._retry_failed_parse_urls()
+        elif action_type == ACTION_SWITCH_BILIBILI:
+            self._switch_to_other_platform('bilibili')
+        elif action_type == ACTION_SWITCH_DOUYIN:
+            self._switch_to_other_platform('douyin')
 
     def _retry_failed_parse_urls(self):
         if not self._last_parse_result:
@@ -568,9 +603,13 @@ class DownloadTab(QWidget):
         finally:
             dialog.deleteLater()
         if action == ACTION_GO_LOGIN:
-            self._navigate_to('login')
+            self._navigate_to(self._login_navigation_target())
         elif action == ACTION_GO_SETTINGS:
             self._navigate_to('settings')
+        elif action == ACTION_SWITCH_BILIBILI:
+            self._switch_to_other_platform('bilibili')
+        elif action == ACTION_SWITCH_DOUYIN:
+            self._switch_to_other_platform('douyin')
         elif action == 'retry_failed':
             self._retry_failed_parse_urls()
         elif action == 'keep_failed':
@@ -623,29 +662,14 @@ class DownloadTab(QWidget):
         self._set_download_buttons_enabled(False)
 
         if renumber:
-            import re as _re
+            renumber_download_items(self.download_list.item_data, iids)
 
-            pad_width = len(str(len(iids)))
-            for index, iid in enumerate(iids, start=1):
-                data = self.download_list.item_data[iid]
-                if data.get('preserve_filename'):
-                    continue
-                prefix = f'{index:0{pad_width}d}_'
-                current_name = os.path.basename(data['filepath'])
-                if not _re.match(r'^\d+_', current_name):
-                    dir_name = os.path.dirname(data['filepath'])
-                    data['filepath'] = os.path.join(dir_name, prefix + current_name)
-
-        first = self.download_list.item_data[iids[0]]
-        platform = self.platforms.get(first['platform'])
-        headers = None
-        if platform:
-            cookies = load_cookies(platform.name)
-            headers = platform.build_download_headers(cookies or {})
-
+        headers_by_platform = build_platform_headers(
+            self.download_list.item_data, iids, self.platforms, load_cookies
+        )
         for iid in iids:
             data = self.download_list.item_data[iid]
-            self._executor.submit(self._download_one, iid, data, headers)
+            self._executor.submit(self._download_one, iid, data, headers_by_platform.get(data.get('platform')))
         self.status_message.emit(
             f'[*] {batch_label}已加入下载队列 {len(iids)} 个，最多同时下载 {self._max_workers} 个'
         )
@@ -675,48 +699,29 @@ class DownloadTab(QWidget):
     def _download_one(self, iid, data, headers):
         title_trunc = data['title'][:30]
         self.download_started.emit(iid)
-
-        last_emit_time = 0.0
-        last_percent = -1
-
-        def progress_cb(downloaded, total):
-            nonlocal last_emit_time, last_percent
-            downloaded = int(downloaded)
-            total = int(total or 0)
-            now = time.monotonic()
-            percent = int(downloaded * 100 / total) if total else None
-
-            is_done = bool(total and downloaded >= total)
-            percent_changed = percent is not None and percent != last_percent
-            interval_elapsed = now - last_emit_time >= 0.5
-            unknown_total_interval = percent is None and interval_elapsed
-
-            if not (is_done or (percent_changed and interval_elapsed) or unknown_total_interval):
-                return
-
-            last_emit_time = now
-            if percent is not None:
-                last_percent = percent
-            self.download_progress.emit(iid, downloaded, total, title_trunc)
-
+        progress_cb = make_throttled_progress_cb(
+            lambda downloaded, total: self.download_progress.emit(iid, downloaded, total, title_trunc)
+        )
         try:
             platform = self.platforms.get(data['platform'])
+            cookies = load_cookies(platform.name) if platform else {}
             if not headers and platform:
-                cookies = load_cookies(platform.name)
                 headers = platform.build_download_headers(cookies or {})
 
-            if data.get('media_type') == 'image' and data.get('images'):
-                download_images(data['images'], data['filepath'], headers or {}, progress_cb)
-            else:
-                download_video(data['video_url'], data['filepath'], headers or {}, progress_cb)
-            media_type = data.get('media_type')
-            is_video = media_type == 'video' or (media_type is None and str(data['filepath']).lower().endswith('.mp4'))
-            if is_video and self.download_success_callback is not None:
+            execute_media_download(
+                data,
+                platform,
+                cookies or {},
+                headers or {},
+                progress_cb,
+                default_quality=self._selected_quality_preference(),
+                download_video_fn=download_video,
+            )
+            if is_video_download(data) and self.download_success_callback is not None:
                 try:
                     self.download_success_callback()
                 except Exception:
                     # 统计写入异常不能把已成功保存的视频改成下载失败。
-                    import logging
                     logging.getLogger(__name__).warning('视频下载已完成，但本机统计记录暂未保存')
             self.download_done.emit(iid, title_trunc, data['filepath'])
         except Exception as exc:
@@ -802,19 +807,11 @@ class DownloadTab(QWidget):
         self._start_download_batch([iid], '失败重试', renumber=False)
 
     def _resolve_download_open_target(self):
-        if not self._download_success_dirs:
-            return '', ''
-        display_dir = (
-            self._download_success_dirs[0]
-            if len(self._download_success_dirs) == 1
-            else self._download_dir_from_settings()
+        return resolve_open_target(
+            self._download_success_dirs,
+            self._download_success_paths,
+            self._download_dir_from_settings(),
         )
-        display_dir = os.path.normpath(display_dir) if display_dir else ''
-        if len(self._download_success_paths) == 1:
-            single_path = os.path.normpath(self._download_success_paths[0])
-            if os.path.isfile(single_path):
-                return display_dir, single_path
-        return display_dir, display_dir
 
     def _finish_download_batch(self, status_text):
         self._set_download_buttons_enabled(True)
@@ -835,36 +832,14 @@ class DownloadTab(QWidget):
             self.open_folder_requested.emit(open_target)
 
     def _show_download_summary(self, total, success, failed, display_dir=''):
-        if success == 0 and failed > 0:
-            title = '下载失败'
-        elif success > 0 and failed > 0:
-            title = '下载完成（部分失败）'
-        else:
-            title = '下载完成'
-
-        lines = [f'此次下载任务 {total} 个', f'成功 {success} 个', f'失败 {failed} 个']
-        if success > 0 and display_dir:
-            lines.append(f'保存位置：{display_dir}')
-        if failed > 0 and self._batch_failed_diagnoses:
-            _headline, detail, _act, _lbl = summarize_failures(self._batch_failed_diagnoses)
-            lines.append('')
-            lines.append(detail)
-            lines.append('提示：双击或右键列表中的“失败”项可查看单条详细原因。')
-
-        dialog = MessageBox(title, '\n'.join(lines), self.window())
-        can_open = bool(success > 0 and display_dir)
-        try:
-            if can_open:
-                dialog.yesButton.setText('打开所在文件夹')
-                dialog.cancelButton.setText('确定')
-            else:
-                dialog.hideCancelButton()
-                dialog.yesButton.setText('确定')
-            apply_compact_style(dialog)
-            accepted = bool(dialog.exec())
-        finally:
-            dialog.deleteLater()
-        return bool(can_open and accepted)
+        return show_download_summary_dialog(
+            self.window(),
+            total,
+            success,
+            failed,
+            display_dir=display_dir,
+            failed_diagnoses=self._batch_failed_diagnoses,
+        )
 
     def _clear_completed(self):
         self.download_list.remove_completed(STATUS_DONE)
@@ -875,43 +850,13 @@ class DownloadTab(QWidget):
         self.progress_panel.set_progress(0, '就绪')
 
     def _open_folder(self, path):
-        import subprocess
-
-        if not path:
-            return
-        norm_path = os.path.normpath(path)
-        if os.path.isfile(norm_path):
-            subprocess.Popen(['explorer', '/select,', norm_path])
-        elif os.path.exists(norm_path):
-            subprocess.Popen(['explorer', norm_path])
-        else:
-            parent = os.path.dirname(norm_path)
-            if parent and os.path.exists(parent):
-                subprocess.Popen(['explorer', parent])
+        open_path_in_explorer(path)
 
     def _show_error(self, title, content):
-        InfoBar.error(
-            title=title,
-            content=content,
-            parent=self.window(),
-            position=InfoBarPosition.TOP_RIGHT,
-            duration=3000,
-        )
+        show_toast(self.window(), 'error', title, content)
 
     def _show_warning(self, title, content):
-        InfoBar.warning(
-            title=title,
-            content=content,
-            parent=self.window(),
-            position=InfoBarPosition.TOP_RIGHT,
-            duration=2500,
-        )
+        show_toast(self.window(), 'warning', title, content)
 
     def _show_info(self, title, content):
-        InfoBar.info(
-            title=title,
-            content=content,
-            parent=self.window(),
-            position=InfoBarPosition.TOP_RIGHT,
-            duration=2200,
-        )
+        show_toast(self.window(), 'info', title, content)

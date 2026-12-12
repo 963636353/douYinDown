@@ -49,7 +49,7 @@ class DownloadList(TableWidget):
 
     COLUMN_STATUS = 2
     COLUMN_PROGRESS = 3
-    COLUMNS = ('#', '\u6587\u4ef6\u540d', '\u72b6\u6001', '\u8fdb\u5ea6')
+    COLUMNS = ('#', '文件名', '状态', '进度')
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -151,11 +151,11 @@ class DownloadList(TableWidget):
     ):
         row = self.rowCount()
         self.insertRow(row)
-        quality_options = quality_options or [{'label': '\u9ed8\u8ba4', 'url': video_url}]
+        quality_options = quality_options or [{'label': '默认', 'url': video_url}]
         values = {
             0: str(row + 1),
             1: filename,
-            self.COLUMN_STATUS: '\u7b49\u5f85\u4e2d',
+            self.COLUMN_STATUS: '等待中',
             self.COLUMN_PROGRESS: '0%',
         }
         for column, value in values.items():

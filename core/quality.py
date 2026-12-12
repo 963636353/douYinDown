@@ -1,13 +1,13 @@
 """Video quality normalization and preference matching helpers."""
 
 QUALITY_PREFERENCES = (
-    ('highest', '\u6700\u9ad8\u53ef\u7528'),
+    ('highest', '最高可用'),
     ('1080', '1080p'),
     ('720', '720p'),
     ('540', '540p'),
     ('480', '480p'),
-    ('lowest', '\u6700\u4f4e\u53ef\u7528'),
-    ('default', '\u9ed8\u8ba4\u6e90'),
+    ('lowest', '最低可用'),
+    ('default', '默认源'),
 )
 
 
@@ -27,32 +27,53 @@ def build_video_quality_options(info):
 
     for variant in variants:
         if isinstance(variant, dict):
-            label = variant.get('label') or '\u9ed8\u8ba4'
+            label = variant.get('label') or '默认'
             url = variant.get('url')
             height = safe_int(variant.get('height'))
             bitrate = safe_int(variant.get('bitrate'))
             quality = variant.get('quality')
+            audio_url = variant.get('audio_url')
+            backup_urls = list(variant.get('backup_urls') or [])
+            audio_backup_urls = list(variant.get('audio_backup_urls') or [])
+            codec = variant.get('codec')
+            qn = safe_int(variant.get('qn'))
         else:
-            label = getattr(variant, 'label', None) or '\u9ed8\u8ba4'
+            label = getattr(variant, 'label', None) or '默认'
             url = getattr(variant, 'url', None)
             height = safe_int(getattr(variant, 'height', None))
             bitrate = safe_int(getattr(variant, 'bitrate', None))
             quality = getattr(variant, 'quality', None)
+            audio_url = getattr(variant, 'audio_url', None)
+            backup_urls = list(getattr(variant, 'backup_urls', None) or [])
+            audio_backup_urls = list(getattr(variant, 'audio_backup_urls', None) or [])
+            codec = getattr(variant, 'codec', None)
+            qn = safe_int(getattr(variant, 'qn', None))
 
         if not url or url in seen_urls:
             continue
-        options.append({
+        option = {
             'label': label,
             'url': url,
             'height': height,
             'bitrate': bitrate,
             'quality': quality,
-        })
+        }
+        if audio_url:
+            option['audio_url'] = audio_url
+        if backup_urls:
+            option['backup_urls'] = backup_urls
+        if audio_backup_urls:
+            option['audio_backup_urls'] = audio_backup_urls
+        if codec:
+            option['codec'] = codec
+        if qn is not None:
+            option['qn'] = qn
+        options.append(option)
         seen_urls.add(url)
 
     if info.video_url and info.video_url not in seen_urls:
         options.append({
-            'label': '\u9ed8\u8ba4',
+            'label': '默认',
             'url': info.video_url,
             'height': None,
             'bitrate': None,
@@ -67,7 +88,7 @@ def build_video_quality_options(info):
         reverse=True,
     )
     return options or [{
-        'label': '\u9ed8\u8ba4',
+        'label': '默认',
         'url': info.video_url,
         'height': None,
         'bitrate': None,
@@ -78,7 +99,7 @@ def build_video_quality_options(info):
 def select_quality_option(quality_options, preference='highest'):
     quality_options = quality_options or []
     if not quality_options:
-        return {'label': '\u9ed8\u8ba4', 'url': ''}
+        return {'label': '默认', 'url': ''}
 
     known_resolution_options = [
         option for option in quality_options if option.get('height')
@@ -95,12 +116,22 @@ def select_quality_option(quality_options, preference='highest'):
             (
                 option for option in quality_options
                 if option.get('quality') == 'default'
-                or option.get('label') in ('default', '\u9ed8\u8ba4', '\u9ed8\u8ba4\u6e90')
+                or option.get('label') in ('default', '默认', '默认源')
             ),
             quality_options[0],
         )
 
+    exact_key_options = [
+        option for option in quality_options
+        if option.get('quality') and str(option.get('quality')).lower() == str(preference).lower()
+    ]
+    if exact_key_options:
+        return exact_key_options[0]
+
+    pref_text = str(preference or '').lower()
     target_height = safe_int(preference)
+    if not target_height and pref_text.startswith('1080'):
+        target_height = 1080
     if not target_height:
         return quality_options[0]
 

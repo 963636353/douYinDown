@@ -12,10 +12,15 @@ ACTION_GO_LOGIN = 'go_login'
 ACTION_GO_SETTINGS = 'go_settings'
 ACTION_RETRY_PARSE = 'retry_parse'
 ACTION_RETRY_DOWNLOAD = 'retry_download'
+ACTION_SWITCH_BILIBILI = 'switch_bilibili'
+ACTION_SWITCH_DOUYIN = 'switch_douyin'
 
 _OTHER_PLATFORMS = (
+    ('douyin.com', '抖音'),
+    ('iesdouyin.com', '抖音'),
     ('bilibili.com', 'B站'),
     ('b23.tv', 'B站'),
+    ('bili2233.cn', 'B站'),
     ('xiaohongshu.com', '小红书'),
     ('xhslink.com', '小红书'),
     ('kuaishou.com', '快手'),
@@ -128,22 +133,44 @@ def diagnose_unrecognized_url(
     lower = target.lower()
 
     other = _detect_other_platform(target)
-    if other:
+    if other and other != platform_display:
+        if other == 'B站':
+            return ErrorDiagnosis(
+                category='unsupported_platform',
+                title='当前页面不支持B站链接',
+                reason=f'检测到这是B站链接，当前处于「{platform_display}下载」页面。',
+                suggestion='请点击右侧「转到B站下载」，将自动切换页面并带入链接。',
+                action_type=ACTION_SWITCH_BILIBILI,
+                action_label='转到B站下载',
+                raw_detail=target,
+                severity='warning',
+            )
+        if other == '抖音':
+            return ErrorDiagnosis(
+                category='unsupported_platform',
+                title='当前页面不支持抖音链接',
+                reason=f'检测到这是抖音链接，当前处于「{platform_display}下载」页面。',
+                suggestion='请点击右侧「转到抖音下载」，将自动切换页面并带入链接。',
+                action_type=ACTION_SWITCH_DOUYIN,
+                action_label='转到抖音下载',
+                raw_detail=target,
+                severity='warning',
+            )
         return ErrorDiagnosis(
             category='unsupported_platform',
             title=f'暂不支持{other}链接',
-            reason=f'检测到这是{other}链接，当前版本仅支持{platform_display}作品与合集。',
-            suggestion=f'请粘贴{platform_display}的视频、图文、合集或作者主页链接。',
+            reason=f'检测到这是{other}链接，当前版本暂不支持该平台。',
+            suggestion=f'请粘贴{platform_display}的有效链接后再试。',
             raw_detail=target,
             severity='warning',
         )
 
-    if 'live.douyin.com' in lower or '/webcast/' in lower:
+    if 'live.douyin.com' in lower or 'live.bilibili.com' in lower or '/webcast/' in lower:
         return ErrorDiagnosis(
             category='unsupported_live',
             title='暂不支持直播间链接',
-            reason='检测到这是一个抖音直播间链接，目前仅支持点播视频、图文和合集。',
-            suggestion='请复制具体短视频、图文作品或合集的分享链接后再试。',
+            reason=f'检测到这是一个{platform_display}直播间链接，目前仅支持点播视频与合集。',
+            suggestion='请复制具体视频、多P、合集或番剧链接后再试。',
             raw_detail=target,
             severity='warning',
         )
@@ -234,6 +261,9 @@ def diagnose_parse_error(
         or '403' in lower
         or 'forbidden' in lower
         or '拒绝了视频详情请求' in raw
+        or '412' in lower
+        or '-352' in lower
+        or '风控' in raw
     ):
         return ErrorDiagnosis(
             category='rate_limited',
@@ -338,6 +368,17 @@ def diagnose_download_error(exc_or_msg, title: str = '') -> ErrorDiagnosis:
             title='下载过程中网络中断或超时',
             reason='连接资源服务器超时或被中断，常见于网络波动或代理异常。',
             suggestion='可直接点击“失败重试”；若反复超时，请检查网络或代理设置。',
+            action_type=ACTION_RETRY_DOWNLOAD,
+            action_label='失败重试',
+            raw_detail=raw,
+        )
+
+    if 'ffmpeg' in lower:
+        return ErrorDiagnosis(
+            category='ffmpeg_error',
+            title='音视频合并或转码失败（FFmpeg）',
+            reason=raw or '缺少 FFmpeg 组件或合并过程中出现异常。',
+            suggestion='请确认使用完整发布包（含 bin/ffmpeg.exe），或检查目标磁盘空间后重试。',
             action_type=ACTION_RETRY_DOWNLOAD,
             action_label='失败重试',
             raw_detail=raw,

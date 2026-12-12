@@ -35,6 +35,7 @@ if os.path.exists(_old_cookie) and not os.path.exists(_new_cookie):
     os.remove(_old_cookie)
 
 from gui.app import MainWindow
+from platforms.bilibili.platform import BilibiliPlatform
 from platforms.douyin.platform import DouyinPlatform
 
 
@@ -49,6 +50,7 @@ def main():
 
     platforms = [
         DouyinPlatform(),
+        BilibiliPlatform(),
     ]
 
     window = MainWindow(platforms)

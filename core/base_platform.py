@@ -13,6 +13,11 @@ class VideoVariant:
     bitrate: Optional[int] = None
     quality: Optional[str] = None
     size: Optional[int] = None
+    audio_url: Optional[str] = None
+    backup_urls: List[str] = field(default_factory=list)
+    audio_backup_urls: List[str] = field(default_factory=list)
+    codec: Optional[str] = None
+    qn: Optional[int] = None
 
 
 @dataclass

@@ -182,7 +182,8 @@ def run_batch_parse(
             if video_id:
                 info = platform.get_video_info(video_id, cookies)
                 belong_cid = (info.extra or {}).get('collection_id')
-                if expand_video_collection and belong_cid:
+                auto_expand = bool((info.extra or {}).get('auto_expand_collection'))
+                if (expand_video_collection or auto_expand) and belong_cid:
                     if _parse_collection(
                         platform, belong_cid, cookies, index, total, url, resolved,
                         seen_collection_ids, failures, on_status, on_collection,

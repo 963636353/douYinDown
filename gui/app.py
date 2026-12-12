@@ -1,17 +1,13 @@
 import threading
 from datetime import datetime
 
-from PyQt5.QtCore import Qt, QTimer, QUrl, pyqtSignal, pyqtSlot
-from PyQt5.QtGui import QDesktopServices
+from PyQt5.QtCore import Qt, QTimer, pyqtSignal, pyqtSlot
+from PyQt5.QtGui import QDesktopServices  # noqa: F401 - re-exported for test patch targets
 from PyQt5.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     FluentIcon as FIF,
     FluentWindow,
-    MessageBoxBase,
-    PushButton,
-    StrongBodyLabel,
-    TextBrowser,
     Theme,
     setTheme,
     setThemeColor,
@@ -20,7 +16,7 @@ from qfluentwidgets import (
 
 from core.paths import ensure_runtime_dirs, runtime_path
 from core.update_checker import fetch_update_info, has_new_version
-from gui.about_tab import AboutTab, AUTHOR_WECHAT
+from gui.about_tab import AboutTab
 from gui.authorization_tab import AuthorizationTab
 from gui.compact_style import (
     FONT_SIZE_CAPTION,
@@ -29,115 +25,20 @@ from gui.compact_style import (
     apply_compact_style,
     apply_compact_window_chrome,
 )
+from gui.bilibili_download_tab import BilibiliDownloadTab
 from gui.download_tab import DownloadTab
 from gui.login_tab import LoginTab
+from gui.platform_icons import BILIBILI_ICON, DOUYIN_ICON
 from gui.settings_tab import SettingsTab
+from gui.startup_dialogs import (
+    AnnouncementDialog,
+    UpdateCheckFailedDialog,
+    UpdateDialog,
+)
 
 
 _TITLE_BAR_HEIGHT = TITLE_BAR_HEIGHT
 _NAVIGATION_WIDTH = NAVIGATION_WIDTH
-
-
-class UpdateDialog(MessageBoxBase):
-    """Fluent-style update prompt with download choices."""
-
-    def __init__(self, update_info, parent=None):
-        super().__init__(parent)
-        self.update_info = update_info
-        self.setClosableOnMaskClicked(not update_info.forced_upgrade)
-        self._build_ui()
-
-    def _build_ui(self):
-        message = BodyLabel(self.update_info.info, self)
-        message.setWordWrap(True)
-        self.viewLayout.addWidget(message)
-
-        self.yesButton.setText('百度网盘下载')
-        self.yesButton.clicked.disconnect()
-        self.yesButton.clicked.connect(lambda: self._open_download(self.update_info.baidu_url))
-
-        self.cancelButton.setText('夸克网盘下载')
-        self.cancelButton.clicked.disconnect()
-        self.cancelButton.clicked.connect(lambda: self._open_download(self.update_info.quark_url))
-
-        self.actionButton = PushButton(self.buttonGroup)
-        if self.update_info.forced_upgrade:
-            self.actionButton.setText('退出软件')
-            self.actionButton.clicked.connect(QApplication.quit)
-        else:
-            self.actionButton.setText('暂不升级')
-            self.actionButton.clicked.connect(self.reject)
-        self.buttonLayout.addWidget(self.actionButton, 1)
-
-        self.widget.setMinimumWidth(380)
-        apply_compact_style(self)
-
-    def _open_download(self, url):
-        if url:
-            QDesktopServices.openUrl(QUrl(url))
-        self.accept()
-
-    def reject(self):
-        if self.update_info.forced_upgrade:
-            return
-        super().reject()
-
-
-class UpdateCheckFailedDialog(MessageBoxBase):
-    """Blocking update-check failure prompt."""
-
-    def __init__(self, reason, parent=None):
-        super().__init__(parent)
-        self.reason = reason
-        self.setClosableOnMaskClicked(False)
-        self._build_ui()
-
-    def _build_ui(self):
-        message = BodyLabel(f'检查更新失败：{self.reason}\n请联系作者微信：{AUTHOR_WECHAT}', self)
-        message.setWordWrap(True)
-        self.viewLayout.addWidget(message)
-
-        self.yesButton.setText('退出软件')
-        self.yesButton.clicked.disconnect()
-        self.yesButton.clicked.connect(self._quit_application)
-        self.hideCancelButton()
-
-        self.widget.setMinimumWidth(400)
-        apply_compact_style(self)
-
-    def _quit_application(self):
-        self.accept()
-        QApplication.quit()
-
-    def reject(self):
-        return
-
-
-class AnnouncementDialog(MessageBoxBase):
-    """每次启动的纯文本公告，长内容在窗口内滚动。"""
-
-    def __init__(self, announcement, parent):
-        super().__init__(parent)
-        self.setWindowTitle('软件公告')
-        self.setClosableOnMaskClicked(True)
-        self.title = StrongBodyLabel('软件公告', self)
-        self.content = TextBrowser(self)
-        self.content.setPlainText(announcement)
-        self.content.setOpenLinks(False)
-        self.content.setOpenExternalLinks(False)
-        self.content.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
-        self.content.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        width = min(560, max(280, parent.width() - 48))
-        self.widget.setFixedWidth(width)
-        self.content.document().setTextWidth(width - 72)
-        height = int(self.content.document().size().height()) + 20
-        max_height = min(320, max(80, parent.height() - 220))
-        self.content.setFixedHeight(min(max_height, max(80, height)))
-        self.viewLayout.addWidget(self.title)
-        self.viewLayout.addWidget(self.content)
-        self.yesButton.setText('我知道了')
-        self.hideCancelButton()
-        apply_compact_style(self)
 
 
 class MainWindow(FluentWindow):
@@ -214,39 +115,77 @@ class MainWindow(FluentWindow):
         )
 
     def _build_ui(self):
-        platform = self.platforms[0] if self.platforms else None
+        douyin_platform = next((p for p in self.platforms if p.name == 'douyin'), None)
+        if douyin_platform is None and self.platforms:
+            douyin_platform = self.platforms[0]
+        bilibili_platform = next((p for p in self.platforms if p.name == 'bilibili'), None)
 
         self.settings_tab = SettingsTab(self, status_callback=self._status_log)
         self.authorization_tab = AuthorizationTab(self)
         self.authorization_tab.hide()
         self.login_tab = LoginTab(
             self,
-            platform=platform,
+            platforms=self.platforms,
             status_callback=self._status_log,
         )
         self.download_tab = DownloadTab(
             self,
-            platforms=self.platforms,
+            platforms=[douyin_platform] if douyin_platform is not None else [],
             status_callback=self._status_log,
             settings_getter=self.settings_tab.get_config,
             authorization_check=self.authorization_tab.ensure_authorized,
             download_success_callback=self.authorization_tab.record_video_download,
             navigate_callback=self._navigate_to,
+            show_platform_selector=False,
+            switch_platform_callback=self._switch_platform_with_urls,
         )
         self.settings_tab.config_saved.connect(self.download_tab.apply_settings)
+
+        self.bilibili_download_tab = None
+        if bilibili_platform is not None:
+            self.bilibili_download_tab = BilibiliDownloadTab(
+                self,
+                platform=bilibili_platform,
+                status_callback=self._status_log,
+                settings_getter=self.settings_tab.get_config,
+                authorization_check=self.authorization_tab.ensure_authorized,
+                download_success_callback=self.authorization_tab.record_video_download,
+                navigate_callback=self._navigate_to,
+                switch_platform_callback=self._switch_platform_with_urls,
+                preview_mode=False,
+            )
+            self.settings_tab.config_saved.connect(self.bilibili_download_tab.apply_settings)
+            self.login_tab.login_status_changed.connect(
+                lambda name: self.bilibili_download_tab.refresh_login_badge()
+                if name == 'bilibili' else None
+            )
+            self.bilibili_download_tab.login_status_changed.connect(
+                lambda name: self.login_tab._refresh_status()
+                if self.login_tab.platform and self.login_tab.platform.name == name else None
+            )
+
         self.about_tab = AboutTab(self)
         self.authorization_tab.computer_uuid_changed.connect(self.about_tab.set_computer_uuid)
         if self.authorization_tab.computer_uuid:
             self.about_tab.set_computer_uuid(self.authorization_tab.computer_uuid)
 
-        self.addSubInterface(self.download_tab, FIF.DOWNLOAD, '下载')
-        self.addSubInterface(self.login_tab, FIF.FINGERPRINT, '登录')
+        self.addSubInterface(self.download_tab, DOUYIN_ICON, '抖音下载')
+        if self.bilibili_download_tab is not None:
+            self.addSubInterface(self.bilibili_download_tab, BILIBILI_ICON, 'B站下载')
+        self.addSubInterface(self.login_tab, FIF.FINGERPRINT, '账号登录')
         self.addSubInterface(self.settings_tab, FIF.SETTING, '设置')
         self.addSubInterface(self.about_tab, FIF.INFO, '说明')
 
     def _navigate_to(self, target):
+        if target and target.startswith('login:'):
+            platform_name = target.split(':', 1)[1]
+            self.login_tab.select_platform(platform_name)
+            self.switchTo(self.login_tab)
+            return
         targets = {
             'download': self.download_tab,
+            'douyin': self.download_tab,
+            'bilibili': self.bilibili_download_tab,
             'login': self.login_tab,
             'settings': self.settings_tab,
             'about': self.about_tab,
@@ -254,6 +193,19 @@ class MainWindow(FluentWindow):
         widget = targets.get(target)
         if widget is not None:
             self.switchTo(widget)
+
+    def _switch_platform_with_urls(self, target_platform, urls):
+        target_widget = (
+            self.bilibili_download_tab if target_platform == 'bilibili' else self.download_tab
+        )
+        if target_widget is None:
+            return
+        self.switchTo(target_widget)
+        if urls:
+            target_widget.url_text.setPlainText('\n'.join(urls))
+            self._status_log(
+                f'[*] 已切换到{"B站" if target_platform == "bilibili" else "抖音"}下载页，并自动带入 {len(urls)} 条链接'
+            )
 
     @pyqtSlot(str)
     def _status_log(self, message):

@@ -161,6 +161,32 @@ try {
     Write-Step 'Preparing runtime folders'
     New-Item -ItemType Directory -Force -Path (Join-Path $DistDir 'cookies') | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $DistDir 'downloads') | Out-Null
+    $binDir = Join-Path $DistDir 'bin'
+    New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+    $ffmpegSource = $null
+    $localFfmpeg = Join-Path $Root 'bin\ffmpeg.exe'
+    if (Test-Path -LiteralPath $localFfmpeg -PathType Leaf) {
+        $ffmpegSource = $localFfmpeg
+    }
+    else {
+        $pyFfmpeg = & $Python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $pyFfmpeg -and (Test-Path -LiteralPath $pyFfmpeg.Trim() -PathType Leaf)) {
+            $ffmpegSource = $pyFfmpeg.Trim()
+        }
+        else {
+            $cmdFfmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
+            if ($cmdFfmpeg) {
+                $ffmpegSource = $cmdFfmpeg.Source
+            }
+        }
+    }
+    if ($ffmpegSource) {
+        Copy-Item -LiteralPath $ffmpegSource -Destination (Join-Path $binDir 'ffmpeg.exe') -Force
+        Write-Host "Bundled FFmpeg: $ffmpegSource"
+    }
+    else {
+        Write-Warning 'FFmpeg binary not found; Bilibili DASH muxing and MP3 conversion require bin\ffmpeg.exe.'
+    }
     $paymentClientConfig = Join-Path $Root 'payment_client.json'
     if (Test-Path -LiteralPath $paymentClientConfig) {
         Copy-Item -LiteralPath $paymentClientConfig -Destination (Join-Path $DistDir 'payment_client.json') -Force

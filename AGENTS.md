@@ -4,7 +4,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 ## Project Overview
 
-Douyin (TikTok China) media downloader with a modular QFluentWidgets GUI ("青柠视频下载"). Supports browser QR-code login (Playwright via local Edge/Chrome), `a_bogus` API signing, share-text URL extraction, single video/image/Live Photo downloads, collection selection, author profile pagination, structured error diagnosis, and concurrent downloads. Designed for extensibility — add new platforms by implementing `BasePlatform`.
+Douyin (TikTok China) and Bilibili media downloader with a modular QFluentWidgets GUI ("青柠视频下载"). Supports Douyin browser QR-code login (Playwright via local Edge/Chrome) & `a_bogus` API signing, Bilibili in-app QR-code login & WBI signing, bundled FFmpeg DASH muxing & `.m4a`/`.mp3` audio extraction, share-text URL extraction, single video/image/Live Photo/multi-P/bangumi downloads, collection selection, author/UP profile pagination, structured error diagnosis, and concurrent downloads. Designed for extensibility — add new platforms by implementing `BasePlatform`.
 
 ## Commands
 
@@ -35,33 +35,49 @@ main.py                         — entry point: registers platforms, launches G
 │   ├── cookie_manager.py       — Netscape-format cookie persistence (per platform)
 │   ├── browser_login.py        — Playwright login orchestrator (Edge → Chrome)
 │   ├── chromedriver_util.py    — legacy CLI ChromeDriver auto-download & cache
-│   ├── downloader.py           — streaming video & multi-fallback image/Live Photo downloader
+│   ├── downloader.py           — streaming video, DASH muxing, audio stream & image/Live Photo downloader
+│   ├── download_runner.py      — batch renumbering, media dispatch, progress throttle & Explorer opener
+│   ├── ffmpeg_util.py          — FFmpeg discovery (bundled/imageio-ffmpeg/PATH), mux & MP3 conversion
+│   ├── changelog.py            — structured recent changelog data & HTML formatter
 │   ├── url_extractor.py        — extract & deduplicate URLs from share copy / mixed text
 │   ├── quality.py              — video quality normalization & preference matching
 │   ├── parse_service.py        — batch parse orchestrator (collection / video / profile)
-│   ├── error_diagnosis.py      — structured error diagnosis & actionable recovery guidance
-│   ├── update_checker.py       — remote version & startup announcement checker
+│   ├── error_diagnosis.py      — structured error diagnosis & cross-platform recovery guidance
+│   ├── update_checker.py       — remote version (`APP_VERSION`) & startup announcement checker
 │   ├── payment_config.py       — payment API endpoint & local credential paths
 │   └── paths.py                — runtime path resolution (source vs PyInstaller exe)
 │
 ├── platforms/                  — one package per platform
-│   └── douyin/
-│       ├── platform.py         — DouyinPlatform(BasePlatform) API & pagination
-│       ├── api.py              — a_bogus signing, param building, endpoints
-│       ├── aweme_parser.py     — Aweme JSON → VideoInfo/ImageItem/VideoVariant parser
-│       └── url_parser.py       — URL parsing (video/note/collection/profile) & filename sanitize
+│   ├── douyin/
+│   │   ├── platform.py         — DouyinPlatform(BasePlatform) API & pagination
+│   │   ├── api.py              — a_bogus signing, param building, endpoints
+│   │   ├── aweme_parser.py     — Aweme JSON → VideoInfo/ImageItem/VideoVariant parser
+│   │   └── url_parser.py       — URL parsing (video/note/collection/profile) & filename sanitize
+│   └── bilibili/
+│       ├── platform.py         — BilibiliPlatform(BasePlatform) UGC/multi-P/bangumi/collection/space
+│       ├── api.py              — Bilibili HTTP/WBI endpoints & unified error handling
+│       ├── wbi.py              — WBI key caching & query signing
+│       ├── qr_login.py         — official QR login polling & buvid3/buvid4 initialization
+│       ├── stream_parser.py    — DASH (AVC-first) & durl fallback stream parser
+│       ├── collection_parser.py — multi-P, ugc_season, series, favlist, bangumi & space builders
+│       └── url_parser.py       — BV/av/b23.tv/ep/ss/season/series/favlist/space URL parser
 │
 ├── gui/                        — QFluentWidgets interface
-│   ├── app.py                  — MainWindow, navigation, status bar, update/announcement dialogs
-│   ├── download_tab.py         — download page UI orchestration & concurrent queue
-│   ├── collection_dialog.py    — collection episode selection dialog
+│   ├── app.py                  — MainWindow, left navigation, status bar & startup flow
+│   ├── startup_dialogs.py      — UpdateDialog, UpdateCheckFailedDialog, AnnouncementDialog
+│   ├── download_tab.py         — Douyin download page & reusable queue/batch base tab
+│   ├── bilibili_download_tab.py — dedicated Bilibili download tab (4K/DASH, m4a/mp3, quick QR)
+│   ├── download_feedback.py    — queue item builder, batch summary dialog & InfoBar helpers
+│   ├── platform_icons.py       — inline SVG brand badge icons for Douyin & Bilibili
+│   ├── bilibili_qr_dialog.py   — in-app Bilibili QR login dialog
+│   ├── collection_dialog.py    — collection/multi-P/bangumi episode selection dialog
 │   ├── error_widgets.py        — ParseNoticeBanner, ParseFailureDialog, DownloadErrorDialog
 │   ├── compact_style.py        — compact spacing/sizing & light/dark theme helpers
-│   ├── login_tab.py            — QR login & cookie management
+│   ├── login_tab.py            — multi-platform QR login & cookie management
 │   ├── settings_tab.py         — config.json editor (dir, proxy, concurrency)
 │   ├── about_tab.py            — version, author contact, computer ID, tutorial links
 │   ├── authorization_tab.py    — background authorization check & download stats reporting
-│   ├── payment_dialog.py       — expired-license plan selection & QR payment dialog
+│   ├── payment_dialog.py       — expired-license changelog, plan selection & QR payment dialog
 │   └── widgets.py              — ProgressPanel, DownloadList
 │
 ├── payment_kit/                — client payment/UUID identity/license/stats helper package

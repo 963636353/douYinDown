@@ -15,7 +15,7 @@ class DouyinPlatform(BasePlatform):
 
     @property
     def display_name(self) -> str:
-        return '\u6296\u97f3'
+        return '抖音'
 
     @property
     def cookie_domain(self) -> str:
