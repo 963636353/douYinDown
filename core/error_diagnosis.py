@@ -14,6 +14,7 @@ ACTION_RETRY_PARSE = 'retry_parse'
 ACTION_RETRY_DOWNLOAD = 'retry_download'
 ACTION_SWITCH_BILIBILI = 'switch_bilibili'
 ACTION_SWITCH_DOUYIN = 'switch_douyin'
+ACTION_SWITCH_XIAOHONGSHU = 'switch_xiaohongshu'
 
 _OTHER_PLATFORMS = (
     ('douyin.com', '抖音'),
@@ -74,6 +75,7 @@ class ParseBatchResult:
     collection_count: int = 0
     failures: List[ParseFailureItem] = field(default_factory=list)
     auth_blocked: bool = False
+    cancelled: bool = False
     hints: List[str] = field(default_factory=list)
 
     @property
@@ -156,6 +158,17 @@ def diagnose_unrecognized_url(
                 raw_detail=target,
                 severity='warning',
             )
+        if other == '小红书':
+            return ErrorDiagnosis(
+                category='unsupported_platform',
+                title='当前页面不支持小红书链接',
+                reason=f'检测到这是小红书链接，当前处于「{platform_display}下载」页面。',
+                suggestion='请点击右侧「转到小红书下载」，将自动切换页面并带入链接。',
+                action_type=ACTION_SWITCH_XIAOHONGSHU,
+                action_label='转到小红书下载',
+                raw_detail=target,
+                severity='warning',
+            )
         return ErrorDiagnosis(
             category='unsupported_platform',
             title=f'暂不支持{other}链接',
@@ -185,11 +198,19 @@ def diagnose_unrecognized_url(
             severity='warning',
         )
 
+    if platform_display == '小红书':
+        format_suggestion = (
+            '建议使用小红书 App「分享 → 复制链接」，或粘贴包含 /explore/、/discovery/item/、/user/profile/ 的完整网址。'
+        )
+    else:
+        format_suggestion = (
+            '建议使用抖音 App「分享 → 复制链接」，或粘贴包含 /video/、/note/、/collection/ 的网页地址。'
+        )
     return ErrorDiagnosis(
         category='invalid_url_format',
         title='链接格式暂不支持或不够完整',
         reason='未能从该链接中识别出作品、合集或作者主页编号。',
-        suggestion='建议使用抖音 App「分享 → 复制链接」，或粘贴包含 /video/、/note/、/collection/ 的网页地址。',
+        suggestion=format_suggestion,
         raw_detail=target,
         severity='warning',
     )
@@ -244,7 +265,13 @@ def diagnose_parse_error(
     lower = raw.lower()
 
     if _is_network_exception(exc, lower):
-        is_short = '短链展开失败' in raw or 'v.douyin.com' in (url or '').lower()
+        url_l = (url or '').lower()
+        is_short = (
+            '短链展开失败' in raw
+            or 'v.douyin.com' in url_l
+            or 'b23.tv' in url_l
+            or 'xhslink.com' in url_l
+        )
         title = '短链展开失败，网络似乎不通' if is_short else '网络连接异常，接口请求失败'
         return ErrorDiagnosis(
             category='network',
@@ -262,6 +289,8 @@ def diagnose_parse_error(
         or 'forbidden' in lower
         or '拒绝了视频详情请求' in raw
         or '412' in lower
+        or '461' in lower
+        or '471' in lower
         or '-352' in lower
         or '风控' in raw
     ):
@@ -302,11 +331,16 @@ def diagnose_parse_error(
         or 'status_self_see' in lower
         or '作品不可访问' in raw
     ):
+        unavail_suggestion = (
+            '请从小红书 App「分享 → 复制链接」复制包含 xsec_token 的完整链接，并确认笔记未被删除或设为私密。'
+            if platform_display == '小红书'
+            else '请先在抖音 App 中确认该作品仍可正常打开；若是好友可见作品，请用对应账号登录。'
+        )
         return ErrorDiagnosis(
             category='video_unavailable',
             title='该作品已删除或设为私密',
             reason='平台接口提示作品不可访问，可能已被作者删除、设为仅自己/好友可见或正在审核。',
-            suggestion='请先在抖音 App 中确认该作品仍可正常打开；若是好友可见作品，请用对应账号登录。',
+            suggestion=unavail_suggestion,
             action_type=ACTION_RETRY_PARSE,
             action_label='重新解析',
             raw_detail=raw,

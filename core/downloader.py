@@ -3,6 +3,8 @@ import time
 import requests
 from typing import Callable, Optional
 
+from core.media_postprocess import convert_non_standard_image_to_jpg, save_caption_file  # noqa: F401
+
 ProgressCallback = Callable[[int, int], None]
 
 
@@ -101,6 +103,8 @@ def download_images(
     target_dir: str,
     headers: dict,
     progress_callback: Optional[ProgressCallback] = None,
+    *,
+    convert_non_standard: bool = False,
 ) -> list:
     """Download all images (and optional Live Photo videos) into target_dir."""
     if not image_items:
@@ -122,6 +126,8 @@ def download_images(
             headers,
             detect_ext=True,
         )
+        if convert_non_standard:
+            img_path = convert_non_standard_image_to_jpg(img_path)
         saved_paths.append(img_path)
         completed += 1
         if progress_callback:

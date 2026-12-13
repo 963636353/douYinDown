@@ -89,6 +89,7 @@ class DouyinPlatform(BasePlatform):
         *,
         start_time: Optional[int] = None,
         end_time: Optional[int] = None,
+        cancel_event=None,
     ) -> List[VideoInfo]:
         videos = []
         seen_video_ids = set()
@@ -98,6 +99,8 @@ class DouyinPlatform(BasePlatform):
         page = 0
 
         while page < 1000:
+            if cancel_event is not None and cancel_event.is_set():
+                break
             if max_cursor in seen_cursors:
                 raise RuntimeError(f'主页分页游标重复，解析未完成（已找到 {len(videos)} 个视频）')
             seen_cursors.add(max_cursor)
@@ -157,7 +160,7 @@ class DouyinPlatform(BasePlatform):
             has_more = data['has_more'] in (1, '1') and not should_stop_after_page
             if progress_callback:
                 progress_callback(len(videos), page, has_more)
-            if should_stop_after_page or not has_more:
+            if should_stop_after_page or not has_more or (cancel_event is not None and cancel_event.is_set()):
                 break
 
             next_cursor = self._to_int(data.get('max_cursor'))
@@ -178,6 +181,8 @@ class DouyinPlatform(BasePlatform):
         collection_id: str,
         cookies: dict,
         progress_callback: Optional[Callable[[int, int, bool], None]] = None,
+        *,
+        cancel_event=None,
     ) -> CollectionInfo:
         videos: List[VideoInfo] = []
         episodes: List[Optional[int]] = []
@@ -188,6 +193,8 @@ class DouyinPlatform(BasePlatform):
         page = 0
 
         while page < 1000:
+            if cancel_event is not None and cancel_event.is_set():
+                break
             if cursor in seen_cursors:
                 raise RuntimeError(f'合集分页游标重复，解析未完成（已找到 {len(videos)} 个视频）')
             seen_cursors.add(cursor)
@@ -220,7 +227,7 @@ class DouyinPlatform(BasePlatform):
             has_more = data.get('has_more') in (1, '1', True)
             if progress_callback:
                 progress_callback(len(videos), page, has_more)
-            if not has_more:
+            if not has_more or (cancel_event is not None and cancel_event.is_set()):
                 break
 
             next_cursor = self._to_int(data.get('cursor'))

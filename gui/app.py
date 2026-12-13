@@ -28,8 +28,9 @@ from gui.compact_style import (
 from gui.bilibili_download_tab import BilibiliDownloadTab
 from gui.download_tab import DownloadTab
 from gui.login_tab import LoginTab
-from gui.platform_icons import BILIBILI_ICON, DOUYIN_ICON
+from gui.platform_icons import BILIBILI_ICON, DOUYIN_ICON, XIAOHONGSHU_ICON
 from gui.settings_tab import SettingsTab
+from gui.xiaohongshu_download_tab import XiaohongshuDownloadTab
 from gui.startup_dialogs import (
     AnnouncementDialog,
     UpdateCheckFailedDialog,
@@ -119,6 +120,7 @@ class MainWindow(FluentWindow):
         if douyin_platform is None and self.platforms:
             douyin_platform = self.platforms[0]
         bilibili_platform = next((p for p in self.platforms if p.name == 'bilibili'), None)
+        xhs_platform = next((p for p in self.platforms if p.name == 'xiaohongshu'), None)
 
         self.settings_tab = SettingsTab(self, status_callback=self._status_log)
         self.authorization_tab = AuthorizationTab(self)
@@ -164,6 +166,25 @@ class MainWindow(FluentWindow):
                 if self.login_tab.platform and self.login_tab.platform.name == name else None
             )
 
+        self.xiaohongshu_download_tab = None
+        if xhs_platform is not None:
+            self.xiaohongshu_download_tab = XiaohongshuDownloadTab(
+                self,
+                platform=xhs_platform,
+                status_callback=self._status_log,
+                settings_getter=self.settings_tab.get_config,
+                authorization_check=self.authorization_tab.ensure_authorized,
+                download_success_callback=self.authorization_tab.record_video_download,
+                navigate_callback=self._navigate_to,
+                switch_platform_callback=self._switch_platform_with_urls,
+                preview_mode=False,
+            )
+            self.settings_tab.config_saved.connect(self.xiaohongshu_download_tab.apply_settings)
+            self.login_tab.login_status_changed.connect(
+                lambda name: self.xiaohongshu_download_tab.refresh_login_badge()
+                if name == 'xiaohongshu' else None
+            )
+
         self.about_tab = AboutTab(self)
         self.authorization_tab.computer_uuid_changed.connect(self.about_tab.set_computer_uuid)
         if self.authorization_tab.computer_uuid:
@@ -172,6 +193,8 @@ class MainWindow(FluentWindow):
         self.addSubInterface(self.download_tab, DOUYIN_ICON, '抖音下载')
         if self.bilibili_download_tab is not None:
             self.addSubInterface(self.bilibili_download_tab, BILIBILI_ICON, 'B站下载')
+        if self.xiaohongshu_download_tab is not None:
+            self.addSubInterface(self.xiaohongshu_download_tab, XIAOHONGSHU_ICON, '小红书下载')
         self.addSubInterface(self.login_tab, FIF.FINGERPRINT, '账号登录')
         self.addSubInterface(self.settings_tab, FIF.SETTING, '设置')
         self.addSubInterface(self.about_tab, FIF.INFO, '说明')
@@ -186,6 +209,7 @@ class MainWindow(FluentWindow):
             'download': self.download_tab,
             'douyin': self.download_tab,
             'bilibili': self.bilibili_download_tab,
+            'xiaohongshu': self.xiaohongshu_download_tab,
             'login': self.login_tab,
             'settings': self.settings_tab,
             'about': self.about_tab,
@@ -195,16 +219,19 @@ class MainWindow(FluentWindow):
             self.switchTo(widget)
 
     def _switch_platform_with_urls(self, target_platform, urls):
-        target_widget = (
-            self.bilibili_download_tab if target_platform == 'bilibili' else self.download_tab
-        )
+        tab_map = {
+            'douyin': (self.download_tab, '抖音'),
+            'bilibili': (self.bilibili_download_tab, 'B站'),
+            'xiaohongshu': (self.xiaohongshu_download_tab, '小红书'),
+        }
+        target_widget, label = tab_map.get(target_platform, (self.download_tab, '抖音'))
         if target_widget is None:
             return
         self.switchTo(target_widget)
         if urls:
             target_widget.url_text.setPlainText('\n'.join(urls))
             self._status_log(
-                f'[*] 已切换到{"B站" if target_platform == "bilibili" else "抖音"}下载页，并自动带入 {len(urls)} 条链接'
+                f'[*] 已切换到{label}下载页，并自动带入 {len(urls)} 条链接'
             )
 
     @pyqtSlot(str)

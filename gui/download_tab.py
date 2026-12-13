@@ -49,6 +49,7 @@ from core.error_diagnosis import (
     ACTION_RETRY_PARSE,
     ACTION_SWITCH_BILIBILI,
     ACTION_SWITCH_DOUYIN,
+    ACTION_SWITCH_XIAOHONGSHU,
     diagnose_download_error,
 )
 from core.parse_service import resolve_url_strict, run_batch_parse
@@ -74,6 +75,7 @@ from gui.download_feedback import (
     show_toast,
 )
 from gui.error_widgets import DownloadErrorDialog, ParseFailureDialog, ParseNoticeBanner
+from gui.parse_progress_banner import ParseProgressBanner
 from gui.widgets import DownloadList, ProgressPanel
 
 _DEFAULT_DL_DIR = runtime_path('downloads')
@@ -92,6 +94,7 @@ class DownloadTab(QWidget):
     collection_parsed = pyqtSignal(object, object)
     parse_done_requested = pyqtSignal()
     parse_finished = pyqtSignal(object)
+    parse_progress_updated = pyqtSignal(str)
     clear_url_requested = pyqtSignal()
     show_error_requested = pyqtSignal(str, str)
     show_warning_requested = pyqtSignal(str, str)
@@ -142,12 +145,14 @@ class DownloadTab(QWidget):
         self._pending_collections = []
         self._selecting_collections = False
         self._last_parse_result = None
+        self._parse_cancel_event = None
 
         self.status_message.connect(status_callback)
         self.add_item_requested.connect(self._add_item)
         self.collection_parsed.connect(self._enqueue_collection)
         self.parse_done_requested.connect(self._all_parse_done)
         self.parse_finished.connect(self._on_parse_finished)
+        self.parse_progress_updated.connect(self._on_parse_progress_updated)
         self.clear_url_requested.connect(self.url_text_clear)
         self.show_error_requested.connect(self._show_error)
         self.show_warning_requested.connect(self._show_warning)
@@ -171,6 +176,10 @@ class DownloadTab(QWidget):
         self.parse_notice_banner.action_triggered.connect(self._handle_notice_action)
         self.parse_notice_banner.details_requested.connect(self._open_parse_failure_dialog)
         root.addWidget(self.parse_notice_banner)
+
+        self.parse_progress_banner = ParseProgressBanner(self)
+        self.parse_progress_banner.stop_requested.connect(self._cancel_parse)
+        root.addWidget(self.parse_progress_banner)
 
         self._build_list_and_progress(root)
 
@@ -424,34 +433,49 @@ class DownloadTab(QWidget):
         expand_video_collection = self.expand_collection_check.isChecked()
 
         self._last_parse_result = None
+        self._parse_cancel_event = threading.Event()
+        cancel_event = self._parse_cancel_event
         self.parse_notice_banner.hide()
         self.parse_btn.setEnabled(False)
         self.parse_btn.setText('解析中...')
         self.url_text.setEnabled(False)
-        self.status_message.emit(f'[*] 已提取 {len(urls)} 个去重链接，正在解析...')
+        start_msg = f'[*] 已提取 {len(urls)} 个去重链接，正在解析...'
+        self.parse_progress_banner.start(start_msg)
+        self.status_message.emit(start_msg)
+
+        def _emit_parse_status(message):
+            self.status_message.emit(message)
+            self.parse_progress_updated.emit(message)
 
         def _do_batch_parse():
             batch_result = run_batch_parse(
                 platform,
                 urls,
                 cookies_loader=load_cookies,
-                on_status=self.status_message.emit,
+                on_status=_emit_parse_status,
                 on_item=self.add_item_requested.emit,
                 on_collection=self.collection_parsed.emit,
                 start_time=start_time,
                 end_time=end_time,
                 date_range_label=date_range_label,
                 expand_video_collection=expand_video_collection,
+                cancel_event=cancel_event,
             )
             self.parse_finished.emit(batch_result)
             self.parse_done_requested.emit()
-            if not batch_result.failures and not batch_result.auth_blocked:
+            if not batch_result.failures and not batch_result.auth_blocked and not batch_result.cancelled:
                 self.clear_url_requested.emit()
 
         threading.Thread(target=_do_batch_parse, daemon=True).start()
 
     def _selected_audio_format(self):
         return 'mp3'
+
+    def _save_caption_enabled(self):
+        return False
+
+    def _convert_webp_enabled(self):
+        return False
 
     def _add_item(self, info, platform):
         spec = build_queue_item_spec(
@@ -486,9 +510,11 @@ class DownloadTab(QWidget):
         item['audio_backup_urls'] = list(
             selected_quality.get('audio_backup_urls') or extra.get('audio_backup_urls') or []
         )
-        for key in ('lazy_resolve', 'bili_kind', 'bvid', 'cid', 'ep_id'):
+        for key in ('lazy_resolve', 'bili_kind', 'bvid', 'cid', 'ep_id', 'xhs_note_ref', 'caption_text'):
             if key in extra:
                 item[key] = extra[key]
+        item['save_caption'] = self._save_caption_enabled()
+        item['convert_webp'] = self._convert_webp_enabled()
         if spec['images']:
             item['images'] = spec['images']
 
@@ -534,7 +560,20 @@ class DownloadTab(QWidget):
                 target_dir = os.path.join(dl_dir, subdir) if subdir else dl_dir
                 data['filepath'] = os.path.join(target_dir, filename)
 
+    def _on_parse_progress_updated(self, message):
+        if self._parse_cancel_event is not None and not self._parse_cancel_event.is_set():
+            self.parse_progress_banner.update_status(message)
+
+    def _cancel_parse(self):
+        if self._parse_cancel_event is None or self._parse_cancel_event.is_set():
+            return
+        self._parse_cancel_event.set()
+        self.parse_progress_banner.mark_stopping()
+        self.status_message.emit('[*] 正在停止解析，已解析的作品将保留...')
+
     def _all_parse_done(self):
+        self._parse_cancel_event = None
+        self.parse_progress_banner.finish()
         self.parse_btn.setEnabled(True)
         self.parse_btn.setText('解析')
         self.url_text.setEnabled(True)
@@ -574,6 +613,8 @@ class DownloadTab(QWidget):
             self._switch_to_other_platform('bilibili')
         elif action_type == ACTION_SWITCH_DOUYIN:
             self._switch_to_other_platform('douyin')
+        elif action_type == ACTION_SWITCH_XIAOHONGSHU:
+            self._switch_to_other_platform('xiaohongshu')
 
     def _retry_failed_parse_urls(self):
         if not self._last_parse_result:
@@ -610,6 +651,8 @@ class DownloadTab(QWidget):
             self._switch_to_other_platform('bilibili')
         elif action == ACTION_SWITCH_DOUYIN:
             self._switch_to_other_platform('douyin')
+        elif action == ACTION_SWITCH_XIAOHONGSHU:
+            self._switch_to_other_platform('xiaohongshu')
         elif action == 'retry_failed':
             self._retry_failed_parse_urls()
         elif action == 'keep_failed':

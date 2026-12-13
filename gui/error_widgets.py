@@ -23,6 +23,9 @@ from core.error_diagnosis import (
     ACTION_NONE,
     ACTION_RETRY_DOWNLOAD,
     ACTION_RETRY_PARSE,
+    ACTION_SWITCH_BILIBILI,
+    ACTION_SWITCH_DOUYIN,
+    ACTION_SWITCH_XIAOHONGSHU,
     ErrorDiagnosis,
     ParseBatchResult,
     summarize_failures,
@@ -262,7 +265,14 @@ class ParseFailureDialog(MessageBoxBase):
         self.viewLayout.addWidget(self.report_view)
         self.viewLayout.addLayout(tool_row)
 
-        primary_action = action_type if action_type in (ACTION_GO_LOGIN, ACTION_GO_SETTINGS) else 'retry_failed'
+        passthrough_actions = (
+            ACTION_GO_LOGIN,
+            ACTION_GO_SETTINGS,
+            ACTION_SWITCH_BILIBILI,
+            ACTION_SWITCH_DOUYIN,
+            ACTION_SWITCH_XIAOHONGSHU,
+        )
+        primary_action = action_type if action_type in passthrough_actions else 'retry_failed'
         primary_text = action_label if primary_action != 'retry_failed' else '重试失败链接'
         self.yesButton.setText(primary_text)
         self.yesButton.clicked.disconnect()

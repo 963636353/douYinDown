@@ -35,15 +35,19 @@ def build_queue_item_spec(
         item_media_type = 'audio'
         preserve_filename = bool(extra.get('preserve_filename'))
         item_images = []
-    elif images:
+    elif images or (lazy_resolve and extra.get('media_type') == 'image'):
         folder_name = extra.get('image_folder') or os.path.splitext(
             extra.get('filename', info.video_id)
         )[0]
         filepath = os.path.join(target_dir, folder_name)
-        live_count = sum(1 for item in images if getattr(item, 'live_video_url', None))
-        tag = f'实况图 {len(images)}张/{live_count}动图' if live_count else f'图文 {len(images)}张'
+        if images:
+            live_count = sum(1 for item in images if getattr(item, 'live_video_url', None))
+            tag = f'实况图 {len(images)}张/{live_count}动图' if live_count else f'图文 {len(images)}张'
+            url = images[0].url
+        else:
+            tag = '图文'
+            url = ''
         display_filename = f'[{subdir}] [{tag}] {folder_name}' if subdir else f'[{tag}] {folder_name}'
-        url = images[0].url
         quality_options = [{'label': tag, 'url': url}]
         item_media_type = 'image'
         preserve_filename = True

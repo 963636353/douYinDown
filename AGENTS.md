@@ -4,7 +4,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 ## Project Overview
 
-Douyin (TikTok China) and Bilibili media downloader with a modular QFluentWidgets GUI ("青柠视频下载"). Supports Douyin browser QR-code login (Playwright via local Edge/Chrome) & `a_bogus` API signing, Bilibili in-app QR-code login & WBI signing, bundled FFmpeg DASH muxing & `.m4a`/`.mp3` audio extraction, share-text URL extraction, single video/image/Live Photo/multi-P/bangumi downloads, collection selection, author/UP profile pagination, structured error diagnosis, and concurrent downloads. Designed for extensibility — add new platforms by implementing `BasePlatform`.
+Douyin (TikTok China), Bilibili, and Xiaohongshu media downloader with a modular QFluentWidgets GUI ("青柠视频下载"). Supports Douyin browser QR-code login (Playwright via local Edge/Chrome) & `a_bogus` API signing, Bilibili in-app QR-code login & WBI signing, Xiaohongshu browser QR-code login, SSR note parsing & Playwright profile scrolling, bundled FFmpeg DASH muxing & `.m4a`/`.mp3` audio extraction, WebP-to-JPG image compatibility & `.txt` caption export, share-text URL extraction, single video/image/Live Photo/multi-P/bangumi downloads, collection selection, author/UP profile pagination, structured error diagnosis, and concurrent downloads. Designed for extensibility — add new platforms by implementing `BasePlatform`.
 
 ## Commands
 
@@ -36,6 +36,7 @@ main.py                         — entry point: registers platforms, launches G
 │   ├── browser_login.py        — Playwright login orchestrator (Edge → Chrome)
 │   ├── chromedriver_util.py    — legacy CLI ChromeDriver auto-download & cache
 │   ├── downloader.py           — streaming video, DASH muxing, audio stream & image/Live Photo downloader
+│   ├── media_postprocess.py    — non-standard image (WebP) → JPG conversion & .txt caption exporter
 │   ├── download_runner.py      — batch renumbering, media dispatch, progress throttle & Explorer opener
 │   ├── ffmpeg_util.py          — FFmpeg discovery (bundled/imageio-ffmpeg/PATH), mux & MP3 conversion
 │   ├── changelog.py            — structured recent changelog data & HTML formatter
@@ -53,25 +54,33 @@ main.py                         — entry point: registers platforms, launches G
 │   │   ├── api.py              — a_bogus signing, param building, endpoints
 │   │   ├── aweme_parser.py     — Aweme JSON → VideoInfo/ImageItem/VideoVariant parser
 │   │   └── url_parser.py       — URL parsing (video/note/collection/profile) & filename sanitize
-│   └── bilibili/
-│       ├── platform.py         — BilibiliPlatform(BasePlatform) UGC/multi-P/bangumi/collection/space
-│       ├── api.py              — Bilibili HTTP/WBI endpoints & unified error handling
-│       ├── wbi.py              — WBI key caching & query signing
-│       ├── qr_login.py         — official QR login polling & buvid3/buvid4 initialization
-│       ├── stream_parser.py    — DASH (AVC-first) & durl fallback stream parser
-│       ├── collection_parser.py — multi-P, ugc_season, series, favlist, bangumi & space builders
-│       └── url_parser.py       — BV/av/b23.tv/ep/ss/season/series/favlist/space URL parser
+│   ├── bilibili/
+│   │   ├── platform.py         — BilibiliPlatform(BasePlatform) UGC/multi-P/bangumi/collection/space
+│   │   ├── api.py              — Bilibili HTTP/WBI endpoints & unified error handling
+│   │   ├── wbi.py              — WBI key caching & query signing
+│   │   ├── qr_login.py         — official QR login polling & buvid3/buvid4 initialization
+│   │   ├── stream_parser.py    — DASH (AVC-first) & durl fallback stream parser
+│   │   ├── collection_parser.py — multi-P, ugc_season, series, favlist, bangumi & space builders
+│   │   └── url_parser.py       — BV/av/b23.tv/ep/ss/season/series/favlist/space URL parser
+│   └── xiaohongshu/
+│       ├── platform.py         — XiaohongshuPlatform(BasePlatform), lazy profile resolve & login guard
+│       ├── api.py              — SSR note/profile HTTP fetching & risk-control error handling
+│       ├── note_parser.py      — __INITIAL_STATE__ video/image/Live Photo, profile SSR & caption parser
+│       ├── profile_fetcher.py  — SSR fast path + headless Playwright scroll interception for full profile
+│       └── url_parser.py       — explore/discovery/profile/xhslink.com parser with xsec_token support
 │
 ├── gui/                        — QFluentWidgets interface
 │   ├── app.py                  — MainWindow, left navigation, status bar & startup flow
 │   ├── startup_dialogs.py      — UpdateDialog, UpdateCheckFailedDialog, AnnouncementDialog
 │   ├── download_tab.py         — Douyin download page & reusable queue/batch base tab
 │   ├── bilibili_download_tab.py — dedicated Bilibili download tab (4K/DASH, m4a/mp3, quick QR)
+│   ├── xiaohongshu_download_tab.py — dedicated Xiaohongshu tab (caption .txt, WebP→JPG, quick login)
 │   ├── download_feedback.py    — queue item builder, batch summary dialog & InfoBar helpers
-│   ├── platform_icons.py       — inline SVG brand badge icons for Douyin & Bilibili
+│   ├── platform_icons.py       — inline SVG brand badge icons for Douyin, Bilibili & Xiaohongshu
 │   ├── bilibili_qr_dialog.py   — in-app Bilibili QR login dialog
 │   ├── collection_dialog.py    — collection/multi-P/bangumi episode selection dialog
 │   ├── error_widgets.py        — ParseNoticeBanner, ParseFailureDialog, DownloadErrorDialog
+│   ├── parse_progress_banner.py — animated indeterminate parse progress banner with stop action
 │   ├── compact_style.py        — compact spacing/sizing & light/dark theme helpers
 │   ├── login_tab.py            — multi-platform QR login & cookie management
 │   ├── settings_tab.py         — config.json editor (dir, proxy, concurrency)

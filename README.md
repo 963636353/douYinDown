@@ -1,6 +1,6 @@
-# 青柠视频下载（抖音 & B站视频下载器）
+# 青柠视频下载（抖音 & B站 & 小红书视频下载器）
 
-青柠视频下载是一个以 QFluentWidgets 图形界面为主的多平台媒体下载工具，当前支持 **抖音** 与 **B站（Bilibili）**。支持扫码登录与 Cookie 持久化、分享口令批量提取、单视频/高清 DASH 合并/音频（`.m4a`/`.mp3`）/图文/实况图下载、多P与合集选集、番剧、作者/UP主主页作品解析、错误诊断指引与跨平台一键切换，以及并发下载。项目保留了早期的抖音命令行入口，同时包含支付授权、用户统计和更新信息服务端。
+青柠视频下载是一个以 QFluentWidgets 图形界面为主的多平台媒体下载工具，当前支持 **抖音**、**B站（Bilibili）** 与 **小红书**。支持扫码登录与 Cookie 持久化、分享口令批量提取、单视频/高清 DASH 合并/音频（`.m4a`/`.mp3`）/图文/实况图下载、小红书 WebP 自动转 JPG 与笔记文案 `.txt` 保存、多P与合集选集、番剧、作者/UP主/博主主页作品解析、错误诊断指引与跨平台一键切换，以及并发下载。项目保留了早期的抖音命令行入口，同时包含支付授权、用户统计和更新信息服务端。
 
 > 说明：本项目仅供个人学习、研究和下载本人有权保存的内容使用。请遵守抖音平台规则、当地法律法规以及作品版权要求，不要用于批量搬运、侵权传播或任何违反平台条款的用途。
 
@@ -19,9 +19,10 @@
 
 ## 功能特性
 
-- 图形界面：基于 `PyQt-Fluent-Widgets`，采用紧凑精致排版并自适应明暗主题；左侧导航包含 **抖音下载**、**B站下载**（均带品牌彩色小图标）、**账号登录**、**设置** 和 **说明**。
+- 图形界面：基于 `PyQt-Fluent-Widgets`，采用紧凑精致排版并自适应明暗主题；左侧导航包含 **抖音下载**、**B站下载**、**小红书下载**（均带品牌彩色小图标）、**账号登录**、**设置** 和 **说明**。
 - B站全能下载：支持软件内弹窗二维码扫码登录（`cookies/bilibili_cookies.txt`）、WBI 签名、最高 4K/1080P60 DASH 音视频无损合并（内置 FFmpeg）、原声 `.m4a` 或转码 `.mp3` 音频提取，覆盖单视频（BV/av/b23.tv）、多P分集、UP主合集/系列/收藏夹、UP主主页（按日期筛选）与番剧单集/整季。
-- 跨平台防误贴：在抖音页误贴 B 站链接（或在 B 站页误贴抖音链接）时，自动提示并提供一键切换并带入链接按钮。
+- 小红书全能下载：支持 Playwright 浏览器扫码登录（`cookies/xiaohongshu_cookies.txt`，准确区分游客与真实登录态）、分享短链 `xhslink.com` 与 `xsec_token` 保留、无水印视频/无水印图集/实况图 Live Photo、博主主页全部作品翻页解析，并可选自动将 WebP 等非通用格式高质量转为 `.jpg` 及同步保存笔记文案 `.txt`。
+- 跨平台防误贴：在抖音、B站或小红书页面误贴其他已支持平台链接时，自动提示并提供一键切换并带入链接按钮。
 - 使用权限：后台登记电脑身份并校验使用期限，到期后点击下载或失败重试才显示单个窗口选套餐和扫码付款；付费授权确认后自动继续下载，体验期间不显示授权入口或收费信息。
 - 浏览器扫码登录：通过 Playwright 打开本机 Edge，启动失败时改用 Chrome。扫码时无需下载浏览器或 ChromeDriver。
 - Cookie 管理：登录 Cookie 保存为 Netscape 格式，默认路径为 `cookies/douyin_cookies.txt`。
@@ -39,7 +40,7 @@
 
 ## 当前支持范围
 
-当前内置支持 **抖音** 与 **B站（Bilibili）** 两大平台：
+当前内置支持 **抖音**、**B站（Bilibili）** 与 **小红书** 三大平台：
 
 | 平台与类型 | 支持情况 |
 | --- | --- |
@@ -52,6 +53,8 @@
 | B站单视频 / 短链 / 裸号（`BV...`、`av...`、`b23.tv`） | 支持 4K/1080P60/1080P/720P/480P DASH 合并与 `.m4a`/`.mp3` 音频；勾选“解析视频所属合集”可从合集单集/多P/番剧单集展开全集 |
 | B站多P / 合集 / 系列 / 收藏夹 / 番剧（`ep`/`ss`） | 自动或勾选后弹出选集窗口按集数勾选下载，自动归档子目录 |
 | B站 UP 主主页 `space.bilibili.com/<mid>` | 支持 WBI 签名分页获取投稿，可选按发布日期范围筛选 |
+| 小红书短链 / 单篇笔记（`xhslink.com`、`/explore/`、`/discovery/item/`） | 支持无水印视频、无水印图文、实况图 Live Photo、WebP 自动转 JPG 及 `.txt` 文案保存 |
+| 小红书博主主页 `xiaohongshu.com/user/profile/<uid>` | 支持 SSR + 浏览器静默滚动翻页获取全部作品并按需下载 |
 | 需要登录或权限受限内容 | 需要有效 Cookie，仍可能因权限、大会员限制、删除或风控失败 |
 
 ## 截图
@@ -127,7 +130,7 @@ python -m pip install -r requirements.txt
 python main.py
 ```
 
-首次使用时，进入「登录」界面，点击浏览器扫码登录按钮，用抖音 App 扫码登录。登录成功后，Cookie 会保存到 `cookies/douyin_cookies.txt`，后续启动会自动复用。
+首次使用时，进入「账号登录」界面切换对应平台扫码登录：抖音与小红书通过本机 Edge/Chrome 扫码，B站支持软件内直接弹窗扫码。登录成功后 Cookie 自动保存至 `cookies/<platform>_cookies.txt`，后续启动自动复用。
 
 客户端默认连接项目配置的远程服务，不会自动启动 `服务端/` 下的程序。启动后会联网检查更新并在后台登记电脑身份；到期后的下载需要有效授权。更新与授权服务配置见[配置说明](#配置说明)，本地联调和服务器部署见[服务端部署与补充文档](#服务端部署与补充文档)。
 
@@ -139,31 +142,27 @@ python main.py
    python main.py
    ```
 
-2. 登录：
+2. 账号登录：
 
-   - 打开「登录」界面。
-   - 点击浏览器扫码登录。
-   - 在弹出的浏览器中使用抖音 App 扫码。
-   - 程序检测到 `sessionid` 或 `sid_tt` 后会保存 Cookie。
+   - 打开左侧「账号登录」，在顶部切换 **抖音账号 / B站账号 / 小红书账号**（也可以在 B站/小红书下载页右上角直接点击快捷「扫码登录」）。
+   - **抖音 / 小红书**：点击「浏览器扫码登录」，使用对应手机 App 扫描弹出浏览器中的二维码，登录后自动保存 Cookie 并关闭窗口。
+   - **B站**：点击「软件内扫码登录」，直接使用手机哔哩哔哩 App 扫描软件内弹出的二维码。
 
 3. 解析链接：
 
-   - 回到「下载」界面。
-   - 选择平台，目前默认为「抖音」。
-   - 选择下载类型：视频或音频（图文/实况图作品会自动识别并按图集保存）。
-   - 下载视频时可选择画质偏好；需要从单视频链接展开其所属合集时，可勾选「解析视频所属合集」。
-   - 解析作者主页时，如需限制作品发布日期，可勾选「按发布日期筛选」并选择开始、结束日期；默认不启用筛选。
-   - 在输入框中粘贴单个或多个链接，也支持直接粘贴包含文字的抖音分享口令，程序会自动提取并去重链接。
-   - 点击「解析」，或使用 `Ctrl + Enter`；若解析合集，会自动弹出选集窗口勾选要加入队列的集数。
-   - 若部分或全部链接解析失败，顶部会展示错误诊断提示条并提供快捷操作（如跳转登录、重试失败项、查看失败明细）。
+   - 在左侧导航选择 **抖音下载**、**B站下载** 或 **小红书下载**。
+   - 按需配置选项：抖音与 B站支持视频/音频切换、画质偏好、主页按发布日期筛选、勾选「解析视频所属合集」；B站支持 `.m4a`/`.mp3` 音频格式；小红书支持「同时保存笔记文案 (.txt)」与「WebP 等自动转 JPG」。
+   - 在输入框粘贴单条/多条链接或整段 App 分享文案（自动提取去重）；若跨平台误贴链接，顶部提示条会提供一键切换并带入链接。
+   - 点击「解析」或按 `Ctrl + Enter`；解析期间顶部会展示**动态解析进度条（含实时阶段、已耗时计数与「停止解析」按钮）**，三端均支持中途停止并保留已解析作品。
+   - 解析合集/多P/番剧时会自动弹出选集窗口勾选集数；若部分或全部链接失败，顶部展示错误诊断提示条并支持一键处理与查看明细。
 
 4. 下载：
 
    - 解析成功后，作品会进入下载列表。
-   - 点击「全部下载」开始并发下载；失败项可双击列表行查看具体诊断原因并单独重试，也可点击「重试失败」。
-   - 文件名会按队列顺序自动加序号前缀，图文和合集作品会自动归档到对应子目录。
-   - 使用期限到期时会在下载前显示套餐和支付窗口；关闭窗口不会开始下载，网络异常或设备禁用会分别提示。
-   - 整批任务结束后显示成功和失败数量；启用“下载完成后打开文件夹”时，确认结果后打开成功下载所在的目录。
+   - 点击「全部下载」开始并发下载；失败项可双击列表行查看具体诊断原因并单独重试，也可点击「失败重试」。
+   - 文件名会按队列顺序自动加序号前缀，图文、合集和博主主页作品会自动归档到对应子目录；小红书勾选文案选项时会自动生成 `.txt` 文案文件。
+   - 使用期限到期时会在下载前显示套餐、近期更新记录与扫码支付窗口；关闭窗口不会开始下载，网络异常或设备禁用会分别提示。
+   - 整批任务结束后弹出汇总窗口并附带「打开所在文件夹」快捷按钮；如在设置中勾选“下载完成后打开文件夹”，也会自动定位保存目录。
 
 ## CLI 备用入口
 
@@ -268,35 +267,60 @@ GUI 默认从 `https://douyindown.secs.cc/videoDown.txt` 获取更新信息，�
 │       └── wechat.py               # 微信支付请求、签名及回调校验
 ├── core/                           # 平台无关基础能力
 │   ├── base_platform.py            # BasePlatform 抽象类、VideoInfo / VideoVariant / ImageItem / CollectionInfo
-│   ├── browser_login.py            # Playwright 扫码登录：Edge → Chrome
-│   ├── chromedriver_util.py        # ChromeDriver 检测、下载与缓存
-│   ├── cookie_manager.py           # Netscape 格式 Cookie 读写
-│   ├── downloader.py               # 视频流式下载与图文/实况图多源回退下载
-│   ├── error_diagnosis.py          # 解析与下载失败的结构化错误诊断与建议归类
-│   ├── parse_service.py            # 平台无关的批量链接解析编排（合集/视频/主页分流与汇总）
+│   ├── browser_login.py            # Playwright 扫码登录：Edge → Chrome（含平台自定义登录态钩子）
+│   ├── changelog.py                # 近期更新记录数据与 HTML 渲染
+│   ├── chromedriver_util.py        # 旧版 CLI ChromeDriver 检测、下载与缓存
+│   ├── cookie_manager.py           # Netscape 格式 Cookie 读写（按平台分文件）
+│   ├── download_runner.py          # 批量编号、多形态媒体分发（视频/DASH/音频/图集/懒解析）与目录定位
+│   ├── downloader.py               # 流式视频、DASH 合并、音频流与图文/实况图多源回退下载
+│   ├── error_diagnosis.py          # 解析与下载失败的结构化错误诊断与跨平台一键切换引导
+│   ├── ffmpeg_util.py              # 内置/imageio-ffmpeg/PATH FFmpeg 查找、DASH 合并与 MP3 转码
+│   ├── media_postprocess.py        # WebP 等非通用图片转 JPG 与笔记文案 .txt 导出
+│   ├── parse_service.py            # 平台无关的批量链接解析编排（合集/视频/主页分流、取消信号与汇总）
 │   ├── paths.py                    # 源码运行和 exe 运行时路径
 │   ├── payment_config.py           # 支付连接配置和本机凭据路径
 │   ├── quality.py                  # 视频多清晰度选项归一化与偏好匹配
-│   ├── update_checker.py           # 远程版本检查
+│   ├── update_checker.py           # 远程版本检查（APP_VERSION）与启动公告
 │   └── url_extractor.py            # 从分享口令与混合文本中提取并去重 URL
 ├── gui/                            # QFluentWidgets GUI
-│   ├── app.py                      # 主窗口、左侧导航、状态栏、更新与启动公告弹窗
+│   ├── app.py                      # 主窗口、左侧导航、状态栏与跨平台跳转编排
+│   ├── startup_dialogs.py          # 更新提示、检查更新失败与启动公告弹窗
 │   ├── about_tab.py                # 说明页：版本、作者、电脑身份和教程
 │   ├── authorization_tab.py        # 后台授权校验、电脑登记和下载统计，不加入导航
-│   ├── collection_dialog.py        # 合集选集弹窗
+│   ├── bilibili_download_tab.py    # B站专属下载页（4K/DASH、m4a/mp3、合集展开、快捷扫码）
+│   ├── bilibili_qr_dialog.py       # B站软件内扫码登录弹窗
+│   ├── xiaohongshu_download_tab.py # 小红书专属下载页（笔记文案 .txt、WebP 转 JPG、快捷登录）
+│   ├── collection_dialog.py        # 合集/多P/番剧选集弹窗
 │   ├── compact_style.py            # 紧凑视觉比例与明暗主题辅助样式
-│   ├── download_tab.py             # 下载页 UI 编排、队列状态管理与并发下载调度
+│   ├── download_feedback.py        # 下载队列项构造、批量汇总弹窗与 InfoBar 提示
+│   ├── download_tab.py             # 抖音下载页及三端复用的队列/进度/并发下载基类
 │   ├── error_widgets.py            # 顶部错误诊断提示条、批量解析失败明细弹窗与下载失败详情弹窗
-│   ├── login_tab.py                # 登录状态和 Cookie 操作
-│   ├── payment_dialog.py           # 到期后的套餐选择与扫码支付窗口
+│   ├── parse_progress_banner.py    # 解析中动态进度条、已耗时计数与中途「停止解析」横幅
+│   ├── platform_icons.py           # 抖音 / B站 / 小红书内联 SVG 彩色品牌徽章图标
+│   ├── login_tab.py                # 多平台登录状态切换、扫码登录与 Cookie 管理
+│   ├── payment_dialog.py           # 到期后的近期更新记录、套餐选择与扫码支付窗口
 │   ├── settings_tab.py             # 设置页和 config.json 编辑
-│   └── widgets.py                  # 进度条、下载列表组件
+│   └── widgets.py                  # 底部进度条、下载列表组件
 ├── platforms/
-│   └── douyin/
-│       ├── platform.py             # DouyinPlatform 接口实现与分页抓取
-│       ├── api.py                  # 抖音 API 参数、请求头和签名
-│       ├── aweme_parser.py         # Aweme JSON 解析、图文/实况图与画质变体提取
-│       └── url_parser.py           # 链接解析（视频/图文/合集/主页）和文件名清理
+│   ├── douyin/
+│   │   ├── platform.py             # DouyinPlatform 接口实现与分页抓取
+│   │   ├── api.py                  # 抖音 API 参数、请求头和 a_bogus 签名
+│   │   ├── aweme_parser.py         # Aweme JSON 解析、图文/实况图与画质变体提取
+│   │   └── url_parser.py           # 链接解析（视频/图文/合集/主页）和文件名清理
+│   ├── bilibili/
+│   │   ├── platform.py             # BilibiliPlatform（单视频/多P/番剧/合集/系列/收藏夹/UP主主页）
+│   │   ├── api.py                  # B站 HTTP/WBI 接口封装与统一错误判断
+│   │   ├── wbi.py                  # WBI 密钥缓存与参数签名
+│   │   ├── qr_login.py             # B站官方二维码申请、轮询与 buvid 初始化
+│   │   ├── stream_parser.py        # DASH（优先 AVC）与 durl 流解析
+│   │   ├── collection_parser.py    # 多P、合集、系列、收藏夹、番剧与 UP 主空间分页构建
+│   │   └── url_parser.py           # BV/av/b23.tv/ep/ss/season/series/favlist/space 链接解析
+│   └── xiaohongshu/
+│       ├── platform.py             # XiaohongshuPlatform、主页懒解析与真实登录态检测
+│       ├── api.py                  # 小红书笔记/主页 SSR 请求与风控/不可访问识别
+│       ├── note_parser.py          # __INITIAL_STATE__ 清洗、视频(EF4/H.264)/图集/实况图与文案解析
+│       ├── profile_fetcher.py      # SSR 快速路径 + Playwright 滚动拦截博主全部作品
+│       └── url_parser.py           # explore/discovery/profile/xhslink.com 解析与 xsec_token 保留
 ├── cookies/                        # 登录 Cookie，公开上传前不要提交真实文件
 ├── downloads/                      # 下载输出目录
 └── logs/                           # 程序状态与错误日志，以及 f2 或历史运行日志
@@ -366,12 +390,12 @@ GUI 默认从 `https://douyindown.secs.cc/videoDown.txt` 获取更新信息，�
 - `build_download_headers(cookies)`
 - `resolve_short_url(url)`
 
-`BasePlatform` 还提供主页与合集解析的可选接口，目前由抖音平台实现：
+`BasePlatform` 还提供主页与合集解析的可选接口，并支持可选 `cancel_event` 实现中途停止（当前由抖音、B站、小红书按需实现）：
 
 - `extract_profile_id(url)`
-- `get_profile_videos(profile_id, cookies, progress_callback=None, *, start_time=None, end_time=None)`
+- `get_profile_videos(profile_id, cookies, progress_callback=None, *, start_time=None, end_time=None, cancel_event=None)`
 - `extract_collection_id(url)`
-- `get_collection_videos(collection_id, cookies, progress_callback=None)`
+- `get_collection_videos(collection_id, cookies, progress_callback=None, *, cancel_event=None)`
 
 抖音 Web API 通过 `f2.utils.abogus` 生成 `a_bogus` 参数，并使用本地 Cookie 的 UIFID、同源指纹及 SecSDK 签名。明确的 Argus 身份拒绝立即提示，其他临时 403 最多请求三次；这些身份头不会发送到视频下载 CDN。
 
@@ -398,7 +422,9 @@ python -m unittest discover -s tests -v
 | --- | --- |
 | 浏览器登录、Cookie 和电脑身份 | 检查浏览器启动顺序、保存和读取登录信息、保持电脑身份稳定。 |
 | 抖音签名、详情、图文/实况图、合集与主页分页 | 验证签名、无水印图文与 Live Photo 保存、合集选集、短链提取与分页错误处理。 |
-| 错误诊断与 UI 反馈 | 检查未登录、外链、风控、网络超时等错误归类，以及顶部提示条、失败弹窗与单项重试交互。 |
+| B站 WBI、DASH/FFmpeg、合集展开与扫码弹窗 | 验证 WBI 签名、AVC 优先流选择、FFmpeg 合并与 MP3 转码、合集/番剧展开及软件内二维码渲染。 |
+| 小红书 SSR/EF4、WebP 转 JPG、文案导出与中途停止 | 验证 `xsec_token`、JS 构造表达式清洗、视频/图集/实况图解析、Pillow 转 JPG、`.txt` 导出、防游客误判登录及三端动态进度条与取消机制。 |
+| 错误诊断与 UI 反馈 | 检查未登录、跨平台误贴、风控、网络超时等错误归类，以及顶部提示条、失败弹窗与单项重试交互。 |
 | 支付接口和授权窗口 | 检查订单、回调、授权期限、到期拦截、付款后继续下载及取消操作。 |
 | 用户统计和数据库迁移 | 检查成功下载计数、待上报队列、自然日边界、旧数据保留和时间字段。 |
 | 更新信息、启动公告与本机联调 | 检查更新文件读取、启动公告显示、错误响应、版本判断及本机 HTTP 演示流程。 |
@@ -476,7 +502,7 @@ package_release.bat
 
 ### 1. 提示未登录或 Cookie 无效
 
-进入「登录」标签页重新扫码登录。如果仍失败，可以删除 `cookies/douyin_cookies.txt` 后重新登录。
+进入「账号登录」标签页切换对应平台重新扫码登录。如果仍失败，可以删除 `cookies/` 下对应平台的 Cookie 文件（如 `douyin_cookies.txt`、`bilibili_cookies.txt`、`xiaohongshu_cookies.txt`）后重新登录。小红书单篇笔记建议直接从 App「分享 → 复制链接」复制包含 `xsec_token` 的完整链接。
 
 ### 2. 扫码登录时浏览器没有打开
 
@@ -549,7 +575,7 @@ GUI 登录失败时会弹出最后一条错误信息，完整运行日志位于 
 - 当前主要按 Windows 环境实现，旧版 CLI 的 ChromeDriver 自动下载路径使用 Windows 版本。
 - 抖音接口和风控策略可能变化，项目可用性依赖当前 Web API、Cookie 和签名逻辑。
 - 代理设置目前已经出现在配置与 UI 中，但下载请求和 API 请求尚未完整接入。
-- GUI 当前只注册了抖音平台；其他平台需要按 `BasePlatform` 接口自行扩展。
+- GUI 当前已内置抖音、B站与小红书三个平台；如需接入更多平台，可按 `BasePlatform` 接口扩展。
 - 打包脚本面向 Windows/PyInstaller。分发包附带 Playwright 运行组件，扫码时使用本机 Edge 或 Chrome。
 
 ## 许可证

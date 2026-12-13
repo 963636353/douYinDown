@@ -11,6 +11,7 @@ from core.downloader import (
     download_images,
     download_video,
 )
+from core.media_postprocess import save_caption_file
 
 
 def renumber_download_items(item_data_map: dict, iids: list) -> None:
@@ -82,10 +83,9 @@ def execute_media_download(
     download_video_fn=download_video,
 ) -> None:
     """Dispatch an item download to image/Live Photo, audio stream, DASH mux, or direct video."""
-    if data.get('media_type') == 'image' and data.get('images'):
-        download_images(data['images'], data['filepath'], headers, progress_cb)
-        return
-
+    images = list(data.get('images') or [])
+    caption_text = data.get('caption_text') or ''
+    convert_webp = bool(data.get('convert_webp'))
     video_urls = [u for u in (data.get('video_url') or '', *(data.get('backup_urls') or [])) if u]
     audio_urls = [u for u in (data.get('audio_url') or '', *(data.get('audio_backup_urls') or [])) if u]
 
@@ -97,6 +97,24 @@ def execute_media_download(
         )
         video_urls = [u for u in (resolved.get('video_urls') or []) if u]
         audio_urls = [u for u in (resolved.get('audio_urls') or []) if u]
+        if resolved.get('images'):
+            images = list(resolved['images'])
+            data['images'] = images
+            data['media_type'] = 'image'
+            if str(data.get('filepath', '')).lower().endswith('.mp4'):
+                data['filepath'] = os.path.splitext(data['filepath'])[0]
+        if resolved.get('caption_text'):
+            caption_text = resolved['caption_text']
+            data['caption_text'] = caption_text
+
+    if data.get('media_type') == 'image' and images:
+        if convert_webp:
+            download_images(images, data['filepath'], headers, progress_cb, convert_non_standard=True)
+        else:
+            download_images(images, data['filepath'], headers, progress_cb)
+        if data.get('save_caption') and caption_text:
+            save_caption_file(caption_text, data['filepath'], is_folder=True)
+        return
 
     if data.get('media_type') == 'audio':
         urls = audio_urls or video_urls
@@ -114,9 +132,11 @@ def execute_media_download(
 
     if video_urls and audio_urls:
         download_dash_video(video_urls, audio_urls, data['filepath'], headers, progress_cb)
-        return
+    else:
+        download_video_fn(video_urls[0] if video_urls else data['video_url'], data['filepath'], headers, progress_cb)
 
-    download_video_fn(video_urls[0] if video_urls else data['video_url'], data['filepath'], headers, progress_cb)
+    if data.get('save_caption') and caption_text:
+        save_caption_file(caption_text, data['filepath'], is_folder=False)
 
 
 def is_video_download(data: dict) -> bool:

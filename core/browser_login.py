@@ -76,6 +76,10 @@ def _login_in_browser(browser, platform, status, on_scan_ready):
 
     status(f'[*] 正在打开{platform.display_name}登录页…')
     _open_login_page(page, home_url, status, on_scan_ready)
+    custom_login_check = getattr(platform, 'is_browser_logged_in', None)
+    initial_cookies = (
+        {c['name']: c['value'] for c in get_cookies()} if callable(custom_login_check) else {}
+    )
 
     deadline = monotonic() + _SCAN_TIMEOUT_SECONDS
     recovered_url = None
@@ -85,7 +89,15 @@ def _login_in_browser(browser, platform, status, on_scan_ready):
             return None
 
         cookies = get_cookies()
-        if _find_session_cookie(cookies, platform.session_cookie_names):
+        is_logged_in = (
+            bool(custom_login_check(page, cookies, initial_cookies))
+            if callable(custom_login_check)
+            else bool(_find_session_cookie(cookies, platform.session_cookie_names))
+        )
+        if is_logged_in:
+            if callable(custom_login_check):
+                page.wait_for_timeout(400)
+                cookies = get_cookies()
             save_cookies(cookies, platform.name)
             status('[OK] 登录信息已保存')
             return {cookie['name']: cookie['value'] for cookie in cookies}

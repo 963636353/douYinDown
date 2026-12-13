@@ -148,6 +148,8 @@ def fetch_paginated_collection(
     mid: str,
     target_id: str,
     progress_callback: Optional[Callable[[int, int, bool], None]] = None,
+    *,
+    cancel_event=None,
 ) -> CollectionInfo:
     """Paginate Bilibili season, series, or favlist into a CollectionInfo."""
     raw_items: List[dict] = []
@@ -155,6 +157,8 @@ def fetch_paginated_collection(
     page = 1
 
     while page <= 50:
+        if cancel_event is not None and cancel_event.is_set():
+            break
         if kind == 'season':
             data = api.fetch_season_archives(session, mid, target_id, page=page)
             if page == 1:
@@ -178,7 +182,7 @@ def fetch_paginated_collection(
         has_more = bool(total and len(raw_items) < total)
         if progress_callback:
             progress_callback(len(raw_items), page, has_more)
-        if not has_more:
+        if not has_more or (cancel_event is not None and cancel_event.is_set()):
             break
         page += 1
 
@@ -199,12 +203,15 @@ def fetch_space_profile_videos(
     *,
     start_time: Optional[int] = None,
     end_time: Optional[int] = None,
+    cancel_event=None,
 ) -> List[VideoInfo]:
     """Paginate UP creator space uploads with optional publish-time filtering."""
     videos: List[VideoInfo] = []
     page = 1
 
     while page <= 50:
+        if cancel_event is not None and cancel_event.is_set():
+            break
         data = api.fetch_space_videos_page(session, mid, page=page)
         vlist = ((data.get('list') or {}).get('vlist')) or []
         page_info = data.get('page') or {}
@@ -227,7 +234,7 @@ def fetch_space_profile_videos(
         has_more = (not reached_older) and (page * int(page_info.get('ps') or 30) < total)
         if progress_callback:
             progress_callback(len(videos), page, has_more)
-        if not has_more:
+        if not has_more or (cancel_event is not None and cancel_event.is_set()):
             break
         page += 1
 

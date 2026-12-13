@@ -149,14 +149,23 @@ class LoginTab(QWidget):
             )
             self.chrome_download_btn.hide()
         else:
+            platform_name = self.platform.display_name if self.platform else '平台'
             self.login_btn.setIcon(FIF.FINGERPRINT)
             self.login_btn.setText('浏览器扫码登录')
-            self.hint_text.setText(
-                '1. 点击“浏览器扫码登录”按钮\n'
-                '2. 软件会用本机 Edge 或 Chrome 打开抖音登录页\n'
-                '3. 使用抖音 App 扫描二维码\n'
-                '4. 登录成功后 Cookie 将自动保存，窗口自动关闭'
-            )
+            if self.platform and self.platform.name == 'xiaohongshu':
+                self.hint_text.setText(
+                    '1. 点击“浏览器扫码登录”按钮\n'
+                    '2. 软件会用本机 Edge 或 Chrome 打开小红书网页版\n'
+                    '3. 使用手机「小红书」App 扫描二维码并确认登录\n'
+                    '4. 登录成功后 Cookie 将自动保存，窗口自动关闭；登录后可解析笔记与博主主页全部作品'
+                )
+            else:
+                self.hint_text.setText(
+                    '1. 点击“浏览器扫码登录”按钮\n'
+                    f'2. 软件会用本机 Edge 或 Chrome 打开{platform_name}登录页\n'
+                    f'3. 使用{platform_name} App 扫描二维码\n'
+                    '4. 登录成功后 Cookie 将自动保存，窗口自动关闭'
+                )
             self.chrome_download_btn.show()
 
     def _cookie_path(self):

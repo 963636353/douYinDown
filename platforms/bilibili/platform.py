@@ -181,6 +181,8 @@ class BilibiliPlatform(BasePlatform):
         collection_id: str,
         cookies: dict,
         progress_callback: Optional[Callable[[int, int, bool], None]] = None,
+        *,
+        cancel_event=None,
     ) -> CollectionInfo:
         session = api.create_session(cookies)
         if collection_id.startswith('multip:'):
@@ -195,12 +197,16 @@ class BilibiliPlatform(BasePlatform):
 
         if collection_id.startswith('favlist:'):
             fid = collection_id.split(':', 1)[1]
-            return fetch_paginated_collection(session, 'favlist', collection_id, '', fid, progress_callback)
+            return fetch_paginated_collection(
+                session, 'favlist', collection_id, '', fid, progress_callback, cancel_event=cancel_event
+            )
 
         parts = collection_id.split(':')
         if len(parts) == 3 and parts[0] in ('season', 'series'):
             kind, mid, sid = parts
-            return fetch_paginated_collection(session, kind, collection_id, mid, sid, progress_callback)
+            return fetch_paginated_collection(
+                session, kind, collection_id, mid, sid, progress_callback, cancel_event=cancel_event
+            )
 
         raise RuntimeError(f'无法识别的 B站合集标识: {collection_id}')
 
@@ -212,6 +218,7 @@ class BilibiliPlatform(BasePlatform):
         *,
         start_time: Optional[int] = None,
         end_time: Optional[int] = None,
+        cancel_event=None,
     ) -> List[VideoInfo]:
         session = api.create_session(cookies)
         return fetch_space_profile_videos(
@@ -220,6 +227,7 @@ class BilibiliPlatform(BasePlatform):
             progress_callback,
             start_time=start_time,
             end_time=end_time,
+            cancel_event=cancel_event,
         )
 
     def resolve_download_media(

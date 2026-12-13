@@ -1,5 +1,7 @@
 """Platform-agnostic batch URL parsing service."""
 
+import inspect
+
 from core.error_diagnosis import (
     ParseBatchResult,
     ParseFailureItem,
@@ -9,6 +11,21 @@ from core.error_diagnosis import (
     diagnose_unrecognized_url,
     summarize_failures,
 )
+
+
+def _is_cancelled(cancel_event) -> bool:
+    return bool(cancel_event is not None and cancel_event.is_set())
+
+
+def _call_with_optional_cancel(fn, *args, cancel_event=None, **kwargs):
+    if cancel_event is not None:
+        try:
+            params = inspect.signature(fn).parameters
+            if 'cancel_event' in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                kwargs['cancel_event'] = cancel_event
+        except (TypeError, ValueError):
+            pass
+    return fn(*args, **kwargs)
 
 
 def resolve_url_strict(platform, url: str) -> str:
@@ -30,6 +47,7 @@ def _parse_collection(
     failures: list,
     on_status,
     on_collection,
+    cancel_event=None,
 ) -> bool:
     if collection_id in seen_collection_ids:
         on_status(f'[*] ({idx + 1}/{total}) 该合集已在本次解析队列中，跳过重复解析')
@@ -43,8 +61,16 @@ def _parse_collection(
             f'[*] ({link_index + 1}/{total}) 合集第 {page} 页，已找到 {found} 个视频{suffix}'
         )
 
-    collection = platform.get_collection_videos(collection_id, cookies, _collection_progress)
+    collection = _call_with_optional_cancel(
+        platform.get_collection_videos,
+        collection_id,
+        cookies,
+        _collection_progress,
+        cancel_event=cancel_event,
+    )
     if not collection.videos:
+        if _is_cancelled(cancel_event):
+            return False
         diag = diagnose_empty_result('collection', raw_detail=f'collection_id={collection_id}')
         failures.append(ParseFailureItem(idx, source_url, diag, resolved_url))
         on_status(f'[!] ({idx + 1}/{total}) {diag.title}')
@@ -83,6 +109,7 @@ def _parse_profile(
     start_time=None,
     end_time=None,
     date_range_label: str = '',
+    cancel_event=None,
 ) -> int:
     date_filter_enabled = bool(date_range_label)
     if date_filter_enabled:
@@ -102,17 +129,27 @@ def _parse_profile(
         )
 
     if date_filter_enabled:
-        infos = platform.get_profile_videos(
+        infos = _call_with_optional_cancel(
+            platform.get_profile_videos,
             profile_id,
             cookies,
             _profile_progress,
+            cancel_event=cancel_event,
             start_time=start_time,
             end_time=end_time,
         )
     else:
-        infos = platform.get_profile_videos(profile_id, cookies, _profile_progress)
+        infos = _call_with_optional_cancel(
+            platform.get_profile_videos,
+            profile_id,
+            cookies,
+            _profile_progress,
+            cancel_event=cancel_event,
+        )
 
     if not infos:
+        if _is_cancelled(cancel_event):
+            return 0
         kind = 'profile_date_filtered' if date_filter_enabled else 'profile'
         diag = diagnose_empty_result(
             kind,
@@ -147,6 +184,7 @@ def run_batch_parse(
     end_time=None,
     date_range_label: str = '',
     expand_video_collection: bool = False,
+    cancel_event=None,
 ) -> ParseBatchResult:
     cookies = cookies_loader(platform.name)
     if not cookies or not any(cookies.get(name) for name in platform.session_cookie_names):
@@ -165,15 +203,20 @@ def run_batch_parse(
     seen_collection_ids = set()
 
     for index, url in enumerate(urls):
+        if _is_cancelled(cancel_event):
+            break
         resolved = url
         try:
             resolved = resolve_url_strict(platform, url)
+            if _is_cancelled(cancel_event):
+                break
 
             collection_id = platform.extract_collection_id(resolved)
             if collection_id:
                 if _parse_collection(
                     platform, collection_id, cookies, index, total, url, resolved,
                     seen_collection_ids, failures, on_status, on_collection,
+                    cancel_event=cancel_event,
                 ):
                     collection_count += 1
                 continue
@@ -181,12 +224,15 @@ def run_batch_parse(
             video_id = platform.extract_video_id(resolved)
             if video_id:
                 info = platform.get_video_info(video_id, cookies)
+                if _is_cancelled(cancel_event):
+                    break
                 belong_cid = (info.extra or {}).get('collection_id')
                 auto_expand = bool((info.extra or {}).get('auto_expand_collection'))
                 if (expand_video_collection or auto_expand) and belong_cid:
                     if _parse_collection(
                         platform, belong_cid, cookies, index, total, url, resolved,
                         seen_collection_ids, failures, on_status, on_collection,
+                        cancel_event=cancel_event,
                     ):
                         collection_count += 1
                     continue
@@ -203,6 +249,7 @@ def run_batch_parse(
                     start_time=start_time,
                     end_time=end_time,
                     date_range_label=date_range_label,
+                    cancel_event=cancel_event,
                 )
                 continue
 
@@ -214,13 +261,25 @@ def run_batch_parse(
             failures.append(ParseFailureItem(index, url, diag, resolved))
             on_status(f'[!] ({index + 1}/{total}) {diag.title}（{exc}）')
 
+    cancelled = _is_cancelled(cancel_event)
     result = ParseBatchResult(
         total_urls=total,
         success_items=success,
         collection_count=collection_count,
         failures=failures,
+        cancelled=cancelled,
     )
-    if not failures:
+    if cancelled:
+        if success > 0 or collection_count > 0:
+            parts = []
+            if success:
+                parts.append(f'{success} 个作品')
+            if collection_count:
+                parts.append(f'{collection_count} 个合集')
+            on_status(f'[OK] 已停止解析，已保留 {"、".join(parts)}')
+        else:
+            on_status('[*] 已停止解析')
+    elif not failures:
         if collection_count:
             on_status(f'[OK] 解析完成（新增 {success} 个作品，{collection_count} 个合集待选集）')
         else:
