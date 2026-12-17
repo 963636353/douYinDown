@@ -104,6 +104,28 @@ class DouyinCollectionTests(unittest.TestCase):
                 '7555666777',
             )
 
+    def test_extracts_aweme_id_from_iesdouyin_share_and_slides_urls(self):
+        cases = [
+            ('https://www.iesdouyin.com/share/video/7151957748056476965/?from_ssr=1', '7151957748056476965'),
+            ('https://www.iesdouyin.com/share/note/7565318000207858944/?region=CN', '7565318000207858944'),
+            ('https://www.iesdouyin.com/share/slides/7341613326910115122/', '7341613326910115122'),
+            ('https://www.douyin.com/share/video/7714632154180816182/', '7714632154180816182'),
+            ('https://www.douyin.com/slides/7341613326910115122', '7341613326910115122'),
+        ]
+        for url, expected in cases:
+            self.assertEqual(self.platform.extract_video_id(url), expected)
+            self.assertIsNone(self.platform.extract_collection_id(url))
+            self.assertIsNone(self.platform.extract_profile_id(url))
+
+        single_hop = _mock_response(
+            url='https://www.iesdouyin.com/share/video/7151957748056476965/?from_ssr=1'
+        )
+        with patch('platforms.douyin.url_parser.requests.get', return_value=single_hop):
+            self.assertEqual(
+                self.platform.extract_video_id('https://v.douyin.com/54JuM8TDh4Q/'),
+                '7151957748056476965',
+            )
+
     def test_get_collection_videos_paginates_and_preserves_episode_numbers(self):
         def aweme(aid, title, episode):
             return {

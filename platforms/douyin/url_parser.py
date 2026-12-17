@@ -5,6 +5,22 @@ from urllib.parse import parse_qs, unquote, urlparse
 from core.url_extractor import extract_urls
 
 
+_DEFAULT_USER_AGENT = (
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+    'AppleWebKit/537.36 (KHTML, like Gecko) '
+    'Chrome/128.0.0.0 Safari/537.36'
+)
+
+_COLLECTION_PATH_RE = re.compile(
+    r'(?:douyin|iesdouyin)\.com/(?:collection|(?:share/)?(?:mix|playlet|series)/detail)/(\d+)'
+)
+_AWEME_PATH_RE = re.compile(
+    r'(?:douyin|iesdouyin)\.com/(?:share/)?(?:video|note|slides)/(\d+)'
+)
+_MODAL_ID_RE = re.compile(r'[?&]modal_id=(\d+)')
+_PROFILE_PATH_RE = re.compile(r'(?:douyin|iesdouyin)\.com/(?:share/)?user/([^/?#]+)')
+
+
 def _normalize_input_url(url: str) -> str:
     extracted = extract_urls(url)
     if extracted:
@@ -17,18 +33,17 @@ def _resolve_short_url(url: str, raise_on_error: bool = False):
     url = _normalize_input_url(url)
     if 'v.douyin.com' in url:
         try:
-            r = requests.get(url, allow_redirects=True, timeout=10,
-                             headers={'User-Agent': 'Mozilla/5.0'})
+            r = requests.get(
+                url,
+                allow_redirects=True,
+                timeout=10,
+                headers={'User-Agent': _DEFAULT_USER_AGENT},
+            )
             return r.url
         except Exception as exc:
             if raise_on_error:
                 raise ConnectionError(f'短链展开失败: {exc}') from exc
     return url
-
-
-_COLLECTION_PATH_RE = re.compile(
-    r'(?:douyin|iesdouyin)\.com/(?:collection|(?:share/)?(?:mix|playlet|series)/detail)/(\d+)'
-)
 
 
 def extract_mix_id(url: str):
@@ -48,18 +63,18 @@ def extract_mix_id(url: str):
 
 
 def extract_aweme_id(url: str):
-    """Extract numeric video/note ID from a Douyin share URL."""
+    """Extract numeric video/note/slides ID from a Douyin or iesdouyin share URL."""
     url = _resolve_short_url(url)
     if _COLLECTION_PATH_RE.search(url):
         return None
-    m = re.search(r'douyin\.com/(?:video|note)/(\d+)', url)
+    m = _AWEME_PATH_RE.search(url)
     if m:
         return m.group(1)
     # modal_id query param (/jingxuan?modal_id=xxx, /user/self?...&modal_id=xxx, /user/<id>?modal_id=xxx)
-    m = re.search(r'[?&]modal_id=(\d+)', url)
+    m = _MODAL_ID_RE.search(url)
     if m:
         return m.group(1)
-    if re.search(r'(?:douyin|iesdouyin)\.com/(?:share/)?user/', url):
+    if _PROFILE_PATH_RE.search(url):
         return None
     return None
 
@@ -75,7 +90,7 @@ def extract_sec_user_id(url: str):
         if values and values[0]:
             return unquote(values[0])
 
-    m = re.search(r'(?:douyin|iesdouyin)\.com/(?:share/)?user/([^/?#]+)', url)
+    m = _PROFILE_PATH_RE.search(url)
     if m:
         sec_user_id = unquote(m.group(1))
         return sec_user_id if sec_user_id != 'self' else None
