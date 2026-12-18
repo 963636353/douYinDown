@@ -3,38 +3,32 @@
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import (
     QButtonGroup,
-    QFrame,
     QGridLayout,
-    QHBoxLayout,
     QLabel,
-    QSizePolicy,
-    QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
-    CardWidget,
     MessageBoxBase,
     PrimaryPushButton,
     PushButton,
     StrongBodyLabel,
-    TextBrowser,
     TogglePushButton,
     isDarkTheme,
 )
 
-from core.changelog import render_changelog_html
 from payment_kit import PaymentError
-from payment_kit.qt import BuyDialog, PayThread, background_request, format_plan_name
+from payment_kit.qt import (
+    PayThread,
+    background_request,
+    decode_qrcode_pixmap,
+    format_plan_name,
+    stop_polling_thread,
+)
 from gui.about_tab import AUTHOR_WECHAT
 from gui.compact_style import apply_compact_style
-
-_VALUE_PILLS = (
-    '✓ 持续跟进接口更新',
-    '✓ 纯净无广告本地运行',
-    '✓ 遇到问题可以联系作者',
-)
+from gui.payment_intro_card import PaymentIntroSection, style_secondary_button
 
 
 class AuthorizationDialog(MessageBoxBase):
@@ -55,7 +49,10 @@ class AuthorizationDialog(MessageBoxBase):
         self.title.setStyleSheet(
             f"font-size: 16px; font-weight: 700; color: {'#F3F4F6' if self._dark else '#111827'};"
         )
-        self.intro_section = self._build_intro_section()
+        self.intro_section = PaymentIntroSection(self, dark=self._dark)
+        self.hint = self.intro_section.hint
+        self.changelog_card = self.intro_section.changelog_card
+        self.changelog_view = self.intro_section.changelog_view
         self.plan_header = StrongBodyLabel("选择授权套餐", self)
         self.plan_widget = QWidget(self)
         self.plan_widget.setStyleSheet("background: transparent;")
@@ -96,114 +93,13 @@ class AuthorizationDialog(MessageBoxBase):
         self.cancelButton.setText("关闭")
         self.widget.setMinimumWidth(540)
         apply_compact_style(self)
-        self._style_changelog_view()
-        self._style_secondary_yes_button()
+        self.intro_section.apply_changelog_theme()
+        style_secondary_button(self.yesButton, dark=self._dark)
         self.finish_timer = QTimer(self)
         self.finish_timer.setSingleShot(True)
         self.finish_timer.timeout.connect(self._continue_download)
         self._sync_controls()
         QTimer.singleShot(0, self.load_plans)
-
-    def _build_intro_section(self):
-        section = QWidget(self)
-        section.setStyleSheet("background: transparent;")
-        layout = QVBoxLayout(section)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
-
-        self.hint = BodyLabel(
-            "抖音、B站接口经常调整，网上免费工具易失效或夹带广告。"
-            "青柠坚持纯净无广告、本地运行，并由作者长期维护更新。",
-            section,
-        )
-        self.hint.setWordWrap(True)
-        self.hint.setStyleSheet(f"color: {'#D1D5DB' if self._dark else '#4B5563'};")
-        layout.addWidget(self.hint)
-
-        pills_row = QWidget(section)
-        pills_row.setStyleSheet("background: transparent;")
-        pills_layout = QHBoxLayout(pills_row)
-        pills_layout.setContentsMargins(0, 0, 0, 0)
-        pills_layout.setSpacing(6)
-        pill_style = (
-            "QLabel { background-color: rgba(76, 194, 255, 0.14); color: #7DD3FC; "
-            "border: 1px solid rgba(76, 194, 255, 0.28); border-radius: 10px; "
-            "padding: 2px 10px; font-size: 11px; font-weight: 500; }"
-            if self._dark else
-            "QLabel { background-color: #EEF6FC; color: #0067B8; "
-            "border: 1px solid #CBE4F9; border-radius: 10px; "
-            "padding: 2px 10px; font-size: 11px; font-weight: 500; }"
-        )
-        for text in _VALUE_PILLS:
-            pill = QLabel(text, pills_row)
-            pill.setStyleSheet(pill_style)
-            pills_layout.addWidget(pill)
-        pills_layout.addStretch(1)
-        layout.addWidget(pills_row)
-        self.changelog_card = self._build_changelog_card(section)
-        layout.addWidget(self.changelog_card, 1)
-        return section
-
-    def _build_changelog_card(self, parent):
-        card = CardWidget(parent)
-        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        cl_layout = QVBoxLayout(card)
-        cl_layout.setContentsMargins(14, 12, 14, 12)
-        cl_layout.setSpacing(8)
-
-        cl_head = QHBoxLayout()
-        cl_head.setContentsMargins(0, 0, 0, 0)
-        cl_title = StrongBodyLabel("近期更新记录", card)
-        cl_badge = CaptionLabel("持续维护 · 向下滚动查看更多", card)
-        cl_badge.setStyleSheet(f"color: {'#9CA3AF' if self._dark else '#6B7280'};")
-        cl_head.addWidget(cl_title)
-        cl_head.addStretch(1)
-        cl_head.addWidget(cl_badge)
-        cl_layout.addLayout(cl_head)
-
-        self.changelog_view = TextBrowser(card)
-        self.changelog_view.document().setDocumentMargin(4)
-        self.changelog_view.setHtml(render_changelog_html(dark=self._dark))
-        self.changelog_view.setOpenLinks(False)
-        self.changelog_view.setOpenExternalLinks(False)
-        self.changelog_view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.changelog_view.setMinimumHeight(88)
-        self.changelog_view.setMaximumHeight(148)
-        self.changelog_view.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.changelog_view.setFrameShape(QFrame.NoFrame)
-        if hasattr(self.changelog_view, "layer"):
-            self.changelog_view.layer.hide()
-        cl_layout.addWidget(self.changelog_view, 1)
-        return card
-
-    def _style_changelog_view(self):
-        if self._dark:
-            qss = (
-                "TextBrowser { background-color: rgba(255, 255, 255, 0.04);"
-                " border: 1px solid rgba(255, 255, 255, 0.10);"
-                " border-radius: 6px; padding: 6px 8px; }"
-            )
-        else:
-            qss = (
-                "TextBrowser { background-color: rgba(255, 255, 255, 0.92);"
-                " border: 1px solid rgba(0, 0, 0, 0.08);"
-                " border-radius: 6px; padding: 6px 8px; }"
-            )
-        self.changelog_view.setStyleSheet(qss)
-
-    def _style_secondary_yes_button(self):
-        if self._dark:
-            self.yesButton.setStyleSheet(
-                "QPushButton { background-color: rgba(255,255,255,0.08); color: #F3F4F6;"
-                " border: 1px solid rgba(255,255,255,0.14); border-radius: 5px; }"
-                "QPushButton:hover { background-color: rgba(255,255,255,0.12); }"
-            )
-        else:
-            self.yesButton.setStyleSheet(
-                "QPushButton { background-color: rgba(255,255,255,0.75); color: #1F2937;"
-                " border: 1px solid rgba(0,0,0,0.09); border-radius: 5px; }"
-                "QPushButton:hover { background-color: rgba(249,249,249,0.95); }"
-            )
 
     def _set_selection_visible(self, visible: bool):
         self.intro_section.setVisible(visible)
@@ -276,14 +172,13 @@ class AuthorizationDialog(MessageBoxBase):
             self.order_label.show()
             self._set_selection_visible(False)
             self.change_button.show()
-            # 沿用已经验证过的二维码解析逻辑，不创建第二个购买窗口。
             try:
-                BuyDialog._show_qrcode(self, data["qrcode"])
-                self.qr_label.setPixmap(self.qr_label.pixmap().scaled(200, 200, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                self.qr_label.setPixmap(decode_qrcode_pixmap(data["qrcode"], size=200))
                 self.qr_label.show()
                 self.status_label.setText("本地演示：不收款，约 6 秒后模拟成功。" if data.get("demo")
                                           else "请使用微信扫码支付，付款后自动继续下载。")
             except PaymentError as exc:
+                self.qr_label.clear()
                 self.status_label.setText(str(exc))
             self._start_polling()
         except PaymentError as exc:
@@ -302,8 +197,11 @@ class AuthorizationDialog(MessageBoxBase):
         self.pay_thread = thread
         thread.start()
 
-    # 共享安全停止逻辑：关闭窗口时保留服务器订单，等待在途请求结束。
-    _stop_thread = BuyDialog._stop_thread
+    def stop_polling(self):
+        thread, self.pay_thread = self.pay_thread, None
+        stop_polling_thread(thread)
+
+    _stop_thread = stop_polling
 
     def _on_network_issue(self, message):
         if not self._closed and not self._finishing and self.pay_thread is not None and self.sender() is self.pay_thread:

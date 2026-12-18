@@ -1,5 +1,6 @@
 """Platform-agnostic download batch preparation, media dispatch & file opening helpers."""
 
+import logging
 import os
 import re
 import subprocess
@@ -12,6 +13,8 @@ from core.downloader import (
     download_video,
 )
 from core.media_postprocess import save_caption_file
+
+logger = logging.getLogger(__name__)
 
 
 def renumber_download_items(item_data_map: dict, iids: list) -> None:
@@ -89,54 +92,75 @@ def execute_media_download(
     video_urls = [u for u in (data.get('video_url') or '', *(data.get('backup_urls') or [])) if u]
     audio_urls = [u for u in (data.get('audio_url') or '', *(data.get('audio_backup_urls') or [])) if u]
 
-    if data.get('lazy_resolve') and platform and hasattr(platform, 'resolve_download_media'):
-        resolved = platform.resolve_download_media(
-            data,
-            cookies,
-            quality_preference=data.get('quality_preference') or default_quality,
-        )
-        video_urls = [u for u in (resolved.get('video_urls') or []) if u]
-        audio_urls = [u for u in (resolved.get('audio_urls') or []) if u]
-        if resolved.get('images'):
-            images = list(resolved['images'])
-            data['images'] = images
-            data['media_type'] = 'image'
-            if str(data.get('filepath', '')).lower().endswith('.mp4'):
-                data['filepath'] = os.path.splitext(data['filepath'])[0]
-        if resolved.get('caption_text'):
-            caption_text = resolved['caption_text']
-            data['caption_text'] = caption_text
-
-    if data.get('media_type') == 'image' and images:
-        if convert_webp:
-            download_images(images, data['filepath'], headers, progress_cb, convert_non_standard=True)
-        else:
-            download_images(images, data['filepath'], headers, progress_cb)
-        if data.get('save_caption') and caption_text:
-            save_caption_file(caption_text, data['filepath'], is_folder=True)
-        return
-
-    if data.get('media_type') == 'audio':
-        urls = audio_urls or video_urls
-        if data.get('platform') == 'bilibili' or data.get('audio_format') == 'm4a' or len(urls) > 1:
-            download_audio_stream(
-                urls,
-                data['filepath'],
-                headers,
-                target_format=data.get('audio_format') or 'mp3',
-                progress_callback=progress_cb,
+    try:
+        if data.get('lazy_resolve') and platform and hasattr(platform, 'resolve_download_media'):
+            resolved = platform.resolve_download_media(
+                data,
+                cookies,
+                quality_preference=data.get('quality_preference') or default_quality,
             )
+            video_urls = [u for u in (resolved.get('video_urls') or []) if u]
+            audio_urls = [u for u in (resolved.get('audio_urls') or []) if u]
+            if resolved.get('images'):
+                images = list(resolved['images'])
+                data['images'] = images
+                data['media_type'] = 'image'
+                if str(data.get('filepath', '')).lower().endswith('.mp4'):
+                    data['filepath'] = os.path.splitext(data['filepath'])[0]
+            if resolved.get('caption_text'):
+                caption_text = resolved['caption_text']
+                data['caption_text'] = caption_text
+
+        if data.get('media_type') == 'image' and images:
+            if convert_webp:
+                download_images(images, data['filepath'], headers, progress_cb, convert_non_standard=True)
+            else:
+                download_images(images, data['filepath'], headers, progress_cb)
+            if data.get('save_caption') and caption_text:
+                save_caption_file(caption_text, data['filepath'], is_folder=True)
+            return
+
+        if data.get('media_type') == 'audio':
+            urls = audio_urls or video_urls
+            prefer_audio_stream = bool(getattr(platform, 'prefer_audio_stream_downloader', False))
+            if prefer_audio_stream or data.get('audio_format') == 'm4a' or len(urls) > 1:
+                download_audio_stream(
+                    urls,
+                    data['filepath'],
+                    headers,
+                    target_format=data.get('audio_format') or 'mp3',
+                    progress_callback=progress_cb,
+                )
+            else:
+                download_video_fn(urls[0] if urls else data['video_url'], data['filepath'], headers, progress_cb)
+            return
+
+        if video_urls and audio_urls:
+            download_dash_video(video_urls, audio_urls, data['filepath'], headers, progress_cb)
         else:
-            download_video_fn(urls[0] if urls else data['video_url'], data['filepath'], headers, progress_cb)
-        return
+            download_video_fn(video_urls[0] if video_urls else data['video_url'], data['filepath'], headers, progress_cb)
 
-    if video_urls and audio_urls:
-        download_dash_video(video_urls, audio_urls, data['filepath'], headers, progress_cb)
-    else:
-        download_video_fn(video_urls[0] if video_urls else data['video_url'], data['filepath'], headers, progress_cb)
-
-    if data.get('save_caption') and caption_text:
-        save_caption_file(caption_text, data['filepath'], is_folder=False)
+        if data.get('save_caption') and caption_text:
+            save_caption_file(caption_text, data['filepath'], is_folder=False)
+    except Exception as exc:
+        status_code = getattr(exc, 'status_code', None)
+        if status_code is None and getattr(exc, 'response', None) is not None:
+            status_code = getattr(exc.response, 'status_code', None)
+        logger.error(
+            '媒体下载执行异常: platform=%s, media_type=%s, filepath=%s, '
+            'video_url=%s, audio_url=%s, images=%d, exc_type=%s, status_code=%s, detail=%s',
+            data.get('platform') or getattr(platform, 'name', ''),
+            data.get('media_type') or 'video',
+            data.get('filepath', ''),
+            video_urls[0] if video_urls else data.get('video_url', ''),
+            audio_urls[0] if audio_urls else data.get('audio_url', ''),
+            len(images),
+            type(exc).__name__,
+            status_code,
+            exc,
+            exc_info=True,
+        )
+        raise
 
 
 def is_video_download(data: dict) -> bool:

@@ -1,23 +1,17 @@
 """Dedicated Xiaohongshu download page reusing DownloadTab queue & list infrastructure."""
 
-from PyQt5.QtCore import Qt, pyqtSignal
-from PyQt5.QtGui import QKeySequence
-from PyQt5.QtWidgets import QHBoxLayout, QShortcut, QVBoxLayout, QWidget
+from PyQt5.QtCore import pyqtSignal
+from PyQt5.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CardWidget,
     CheckBox,
     ComboBox,
     FluentIcon as FIF,
-    PrimaryPushButton,
-    PushButton,
-    RadioButton,
-    TextEdit,
 )
 
-from core.cookie_manager import load_cookies
-from core.url_extractor import extract_urls
 from gui.compact_style import CARD_MARGINS, CARD_SPACING
+from gui.download_input_widgets import LoginStatusBadge, build_hidden_media_radios
 from gui.download_tab import DownloadTab, STATUS_FAILED, STATUS_PENDING
 
 XIAOHONGSHU_QUALITY_PREFERENCES = (
@@ -69,30 +63,14 @@ class XiaohongshuDownloadTab(DownloadTab):
         card_layout.setContentsMargins(*CARD_MARGINS)
         card_layout.setSpacing(CARD_SPACING)
 
-        self._init_compat_controls(input_card)
+        self.video_radio, self.audio_radio = build_hidden_media_radios(input_card)
         self._build_top_controls(input_card, card_layout)
-        self._build_url_row(input_card, card_layout)
+        self._attach_url_row(
+            input_card,
+            card_layout,
+            '粘贴小红书分享文案、单篇笔记链接(xhslink.com / explore)或博主主页链接，支持一次粘贴多条',
+        )
         root.addWidget(input_card)
-
-    def _init_compat_controls(self, parent):
-        """Hidden compatibility controls expected by shared DownloadTab helpers."""
-        self.platform_combo = ComboBox(parent)
-        if self._xhs_platform is not None:
-            self.platform_combo.addItem(self._xhs_platform.display_name)
-        self.platform_combo.hide()
-
-        self.video_radio = RadioButton('视频', parent)
-        self.video_radio.setChecked(True)
-        self.video_radio.hide()
-        self.audio_radio = RadioButton('音频', parent)
-        self.audio_radio.hide()
-
-        self.date_filter_check = CheckBox('', parent)
-        self.date_filter_check.setChecked(False)
-        self.date_filter_check.hide()
-        self.expand_collection_check = CheckBox('', parent)
-        self.expand_collection_check.setChecked(False)
-        self.expand_collection_check.hide()
 
     def _build_top_controls(self, input_card, card_layout):
         top_row = QWidget(input_card)
@@ -125,32 +103,11 @@ class XiaohongshuDownloadTab(DownloadTab):
         top_layout.addWidget(self.convert_webp_check)
 
         top_layout.addStretch(1)
-        self.login_badge_label = BodyLabel('未登录', top_row)
-        self.quick_login_btn = PushButton(FIF.FINGERPRINT, '扫码登录', top_row)
-        self.quick_login_btn.clicked.connect(self._open_login_page)
-        top_layout.addWidget(self.login_badge_label)
-        top_layout.addWidget(self.quick_login_btn)
+        self._login_badge = LoginStatusBadge(FIF.FINGERPRINT, self._open_login_page, top_row)
+        self.login_badge_label = self._login_badge.badge_label
+        self.quick_login_btn = self._login_badge.login_btn
+        top_layout.addWidget(self._login_badge)
         card_layout.addWidget(top_row)
-
-    def _build_url_row(self, input_card, card_layout):
-        url_row = QWidget(input_card)
-        url_layout = QHBoxLayout(url_row)
-        url_layout.setContentsMargins(0, 0, 0, 0)
-        url_layout.setSpacing(CARD_SPACING)
-
-        self.url_text = TextEdit(url_row)
-        self.url_text.setAcceptRichText(False)
-        self.url_text.setPlaceholderText(
-            '粘贴小红书分享文案、单篇笔记链接(xhslink.com / explore)或博主主页链接，支持一次粘贴多条'
-        )
-        self.url_text.setFixedHeight(84)
-        url_layout.addWidget(self.url_text, 1)
-
-        self.parse_btn = PrimaryPushButton(FIF.SEARCH, '解析', url_row)
-        self.parse_btn.clicked.connect(self._parse_url)
-        url_layout.addWidget(self.parse_btn, 0, Qt.AlignTop)
-        QShortcut(QKeySequence('Ctrl+Return'), self.url_text, self._parse_url)
-        card_layout.addWidget(url_row)
 
     def _selected_quality_preference(self):
         index = self.quality_combo.currentIndex()
@@ -181,17 +138,7 @@ class XiaohongshuDownloadTab(DownloadTab):
                 data['convert_webp'] = conv_webp
 
     def refresh_login_badge(self):
-        platform = self._xhs_platform
-        cookies = load_cookies(platform.name) if platform else None
-        logged_in = bool(
-            platform and cookies and any(cookies.get(k) for k in platform.session_cookie_names)
-        )
-        if logged_in:
-            self.login_badge_label.setText('已登录')
-            self.login_badge_label.setStyleSheet('color: #107C10; font-weight: 600;')
-        else:
-            self.login_badge_label.setText('未登录')
-            self.login_badge_label.setStyleSheet('color: #C42B1C; font-weight: 600;')
+        self._login_badge.refresh(self._xhs_platform)
 
     def _login_navigation_target(self):
         return 'login:xiaohongshu'
@@ -207,7 +154,7 @@ class XiaohongshuDownloadTab(DownloadTab):
         if self._preview_mode:
             self._show_info('界面预览', '小红书界面已就绪，确认界面细节后将接入解析与下载功能')
             return
-        urls = extract_urls(raw)
+        urls = self._extract_input_urls(raw)
         if not urls:
             self._show_warning('提示', '未在输入内容中找到有效小红书链接，请检查粘贴内容')
             return

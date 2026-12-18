@@ -1,9 +1,11 @@
 """Bilibili platform adapter implementing BasePlatform."""
 
+import re
 from typing import Callable, List, Optional
 
 from core.base_platform import BasePlatform, CollectionInfo, VideoInfo
 from core.quality import build_video_quality_options, select_quality_option
+from core.url_extractor import extract_urls
 from platforms.bilibili import api, url_parser
 from platforms.bilibili.collection_parser import (
     build_bangumi_collection,
@@ -36,6 +38,28 @@ class BilibiliPlatform(BasePlatform):
     @property
     def session_cookie_names(self) -> list:
         return ['SESSDATA']
+
+    @property
+    def prefer_audio_stream_downloader(self) -> bool:
+        return True
+
+    @property
+    def queue_item_extra_keys(self) -> tuple:
+        return ('lazy_resolve', 'bili_kind', 'bvid', 'cid', 'ep_id', 'caption_text')
+
+    def extract_inputs(self, raw_text: str) -> List[str]:
+        """Extract Bilibili URLs plus standalone BV/av IDs from pasted text."""
+        urls = extract_urls(raw_text)
+        seen = set(urls)
+        stripped = raw_text or ''
+        for url in urls:
+            stripped = stripped.replace(url, ' ')
+        for match in re.finditer(r'\b(BV[0-9A-Za-z]{10}|av\d+)\b', stripped, re.IGNORECASE):
+            normalized = url_parser.normalize_input_url(match.group(1))
+            if normalized and normalized not in seen:
+                seen.add(normalized)
+                urls.append(normalized)
+        return urls
 
     def extract_video_id(self, url: str) -> Optional[str]:
         return url_parser.extract_video_id(url)

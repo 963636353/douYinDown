@@ -2,6 +2,7 @@ import re
 import requests
 from urllib.parse import parse_qs, unquote, urlparse
 
+from core.filename_util import sanitize_filename as _sanitize_filename
 from core.url_extractor import extract_urls
 
 
@@ -100,9 +101,14 @@ def extract_sec_user_id(url: str):
 
 def sanitize_filename(name: str) -> str:
     """Strip filesystem-unsafe characters and truncate."""
-    name = re.sub(r'[<>:"/\\|?*]', '_', name)
-    name = re.sub(r'\s+', ' ', name).strip()
-    return name[:80] or 'untitled'
+    return _sanitize_filename(
+        name,
+        max_len=80,
+        replace_with='_',
+        strip_chars='',
+        default='untitled',
+        trim_truncated=False,
+    )
 
 
 def resolve_short_url(url: str, raise_on_error: bool = False):

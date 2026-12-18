@@ -6,6 +6,8 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import requests
 
+from core.filename_util import sanitize_filename as _sanitize_filename
+
 DEFAULT_USER_AGENT = (
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
     'AppleWebKit/537.36 (KHTML, like Gecko) '
@@ -28,11 +30,14 @@ def is_xhs_url(url: str) -> bool:
 
 def sanitize_filename(title: str, max_len: int = 80) -> str:
     """Strip filesystem-unsafe characters and normalize whitespace."""
-    cleaned = re.sub(r'[\\/:*?"<>|\r\n\t]+', ' ', str(title or ''))
-    cleaned = re.sub(r'\s+', ' ', cleaned).strip(' .')
-    if len(cleaned) > max_len:
-        cleaned = cleaned[:max_len].rstrip(' .')
-    return cleaned or 'xiaohongshu_note'
+    return _sanitize_filename(
+        title,
+        max_len=max_len,
+        replace_with=' ',
+        strip_chars=' .',
+        default='xiaohongshu_note',
+        trim_truncated=True,
+    )
 
 
 def encode_ref(item_id: str, xsec_token: str = '', xsec_source: str = '') -> str:

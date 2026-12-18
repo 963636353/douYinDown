@@ -1,10 +1,13 @@
 import json
+import logging
 from dataclasses import dataclass
 
 import requests
 
+logger = logging.getLogger(__name__)
 
-APP_VERSION = '20261212'
+
+APP_VERSION = '20261218'
 UPDATE_CHECK_URL = (
     'https://douyindown.secs.cc/videoDown.txt'
 )
@@ -39,9 +42,18 @@ def fetch_update_info(url: str = UPDATE_CHECK_URL, timeout: int = 5) -> UpdateIn
     raw_text = response.text.lstrip('\ufeff').strip()
     data = json.loads(raw_text)
     announcement = data.get('announcement')
+    remote_version = str(data.get('version_number', '')).strip()
+    logger.info(
+        '版本检查完成: url=%s, status=%s, local=%s, remote=%s, forced=%s',
+        url,
+        response.status_code,
+        APP_VERSION,
+        remote_version,
+        _to_bool(data.get('forced_upgrade')),
+    )
 
     return UpdateInfo(
-        version_number=str(data.get('version_number', '')).strip(),
+        version_number=remote_version,
         baidu_url=str(data.get('百度', '')).strip(),
         quark_url=str(data.get('夸克', '')).strip(),
         info=str(data.get('info', '')).strip(),

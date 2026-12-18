@@ -6,6 +6,8 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
+from core.filename_util import sanitize_filename as _sanitize_filename
+
 _USER_AGENT = (
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
     '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
@@ -154,8 +156,11 @@ def extract_profile_id(url: str) -> Optional[str]:
 
 def sanitize_filename(title: str) -> str:
     """Strip filesystem-unsafe characters and limit filename length."""
-    cleaned = re.sub(r'[\\/:*?"<>|\r\n\t]+', '_', (title or '').strip())
-    cleaned = re.sub(r'\s+', ' ', cleaned).strip(' ._')
-    if len(cleaned) > 80:
-        cleaned = cleaned[:80].rstrip(' ._')
-    return cleaned or 'bilibili_video'
+    return _sanitize_filename(
+        title,
+        max_len=80,
+        replace_with='_',
+        strip_chars=' ._',
+        default='bilibili_video',
+        trim_truncated=True,
+    )

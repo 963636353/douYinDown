@@ -7,58 +7,33 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, UUID5
 from starlette.concurrency import run_in_threadpool
 
 from .config import PLANS, SERVER_DIR, Settings
 from .database import Database
+from .schemas import DownloadCount, NewOrder, Registration, Startup
 from .service import PaymentService
 from .stats_page import STATS_HTML
 from .wechat import DemoGateway, PaymentFailure, WeChatGateway, to_xml
 
 
-DeviceId = Annotated[str, Field(min_length=8, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")]
+def _load_update_manifest(server_dir) -> dict:
+    data = json.loads((server_dir / "videoDown.txt").read_text(encoding="utf-8-sig"))
+    fields = ("version_number", "百度", "夸克", "info", "forced_upgrade")
+    if not isinstance(data, dict) or any(key not in data for key in fields):
+        raise ValueError("缺少更新字段")
+    if any(not isinstance(data[key], str) for key in fields[:-1]) or not data["version_number"].strip():
+        raise ValueError("更新字段格式错误")
+    if not isinstance(data["forced_upgrade"], (bool, str)):
+        raise ValueError("强制升级字段格式错误")
+    payload = {key: data[key] for key in fields}
+    # 公告是可选扩展，缺失或误填不影响原有客户端检查版本。
+    if isinstance(data.get("announcement"), str):
+        payload["announcement"] = data["announcement"]
+    return payload
 
 
-class Registration(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    deviceId: DeviceId
-    deviceToken: Annotated[str, Field(min_length=43, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")] | None = None
-    legacyDeviceId: DeviceId | None = None
-
-
-class NewOrder(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    deviceId: DeviceId
-    planId: Annotated[str, Field(min_length=1, max_length=64)]
-
-
-class Startup(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    uuid: UUID5
-
-
-class DownloadCount(Startup):
-    # 兼容已安装的上一版统计客户端：旧 report_id 忽略，不再去重。
-    model_config = ConfigDict(extra="ignore")
-    count: Annotated[StrictInt, Field(gt=0, le=1000000)]
-
-
-def create_app(settings=None, gateway=None):
-    settings = settings or Settings.from_env()
-    database = Database(settings.database_url)
-    gateway = gateway or (DemoGateway() if settings.mode == "demo" else WeChatGateway(settings))
-    service = PaymentService(database, settings, gateway)
-
-    @asynccontextmanager
-    async def lifespan(app):
-        await run_in_threadpool(database.initialize)
-        yield
-        database.engine.dispose()
-
-    app = FastAPI(title="青柠视频下载支付服务", lifespan=lifespan)
-    app.state.payments = service
-
+def _install_middlewares_and_handlers(app: FastAPI, settings: Settings) -> None:
     if settings.mode == "demo":
         @app.middleware("http")
         async def local_demo_only(request, call_next):
@@ -80,6 +55,8 @@ def create_app(settings=None, gateway=None):
         # 默认验证错误可能包含原请求值；避免回显设备令牌。
         return JSONResponse({"detail": "请求参数不符合接口要求"}, status_code=422)
 
+
+def _register_routes(app: FastAPI, service: PaymentService, settings: Settings, gateway) -> None:
     def current_device(authorization: Annotated[str | None, Header()] = None,
                        x_device_uuid: Annotated[str | None, Header()] = None):
         if x_device_uuid is not None:
@@ -101,19 +78,7 @@ def create_app(settings=None, gateway=None):
         # 固定文件、按请求读取：宝塔保存修改后即可生效，不公开项目目录。
         headers = {"Cache-Control": "no-store"}
         try:
-            data = json.loads((SERVER_DIR / "videoDown.txt").read_text(encoding="utf-8-sig"))
-            fields = ("version_number", "百度", "夸克", "info", "forced_upgrade")
-            if not isinstance(data, dict) or any(key not in data for key in fields):
-                raise ValueError("缺少更新字段")
-            if any(not isinstance(data[key], str) for key in fields[:-1]) or not data["version_number"].strip():
-                raise ValueError("更新字段格式错误")
-            if not isinstance(data["forced_upgrade"], (bool, str)):
-                raise ValueError("强制升级字段格式错误")
-            payload = {key: data[key] for key in fields}
-            # 公告是可选扩展，缺失或误填不影响原有客户端检查版本。
-            if isinstance(data.get("announcement"), str):
-                payload["announcement"] = data["announcement"]
-            return JSONResponse(payload, headers=headers)
+            return JSONResponse(_load_update_manifest(SERVER_DIR), headers=headers)
         except (OSError, ValueError, TypeError):
             return JSONResponse({"detail": "更新信息文件缺失或格式不正确，请联系管理员"},
                                 status_code=503, headers=headers)
@@ -179,4 +144,21 @@ def create_app(settings=None, gateway=None):
             reply = {"return_code": "FAIL", "return_msg": "REJECTED"}
         return Response(to_xml(reply), media_type="text/xml")
 
+
+def create_app(settings=None, gateway=None):
+    settings = settings or Settings.from_env()
+    database = Database(settings.database_url)
+    gateway = gateway or (DemoGateway() if settings.mode == "demo" else WeChatGateway(settings))
+    service = PaymentService(database, settings, gateway)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        await run_in_threadpool(database.initialize)
+        yield
+        database.engine.dispose()
+
+    app = FastAPI(title="青柠视频下载支付服务", lifespan=lifespan)
+    app.state.payments = service
+    _install_middlewares_and_handlers(app, settings)
+    _register_routes(app, service, settings, gateway)
     return app

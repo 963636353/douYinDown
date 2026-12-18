@@ -1,6 +1,8 @@
 """Platform-agnostic batch URL parsing service."""
 
 import inspect
+import logging
+import time
 
 from core.error_diagnosis import (
     ParseBatchResult,
@@ -11,6 +13,8 @@ from core.error_diagnosis import (
     diagnose_unrecognized_url,
     summarize_failures,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _is_cancelled(cancel_event) -> bool:
@@ -71,6 +75,13 @@ def _parse_collection(
     if not collection.videos:
         if _is_cancelled(cancel_event):
             return False
+        logger.warning(
+            '合集解析返回空结果: platform=%s, collection_id=%s, url=%s, resolved=%s',
+            platform.name,
+            collection_id,
+            source_url,
+            resolved_url,
+        )
         diag = diagnose_empty_result('collection', raw_detail=f'collection_id={collection_id}')
         failures.append(ParseFailureItem(idx, source_url, diag, resolved_url))
         on_status(f'[!] ({idx + 1}/{total}) {diag.title}')
@@ -150,6 +161,14 @@ def _parse_profile(
     if not infos:
         if _is_cancelled(cancel_event):
             return 0
+        logger.warning(
+            '主页解析返回空结果: platform=%s, profile_id=%s, date_range=%s, url=%s, resolved=%s',
+            platform.name,
+            profile_id,
+            date_range_label or '-',
+            source_url,
+            resolved_url,
+        )
         kind = 'profile_date_filtered' if date_filter_enabled else 'profile'
         diag = diagnose_empty_result(
             kind,
@@ -172,6 +191,126 @@ def _parse_profile(
     return len(infos)
 
 
+def _check_session_auth(platform, urls: list, cookies_loader, on_status):
+    """Validate required session cookies before batch parsing; return (cookies, blocked_result)."""
+    cookies = cookies_loader(platform.name)
+    cookie_keys = sorted(cookies.keys()) if isinstance(cookies, dict) else []
+    if not cookies or not any(cookies.get(name) for name in platform.session_cookie_names):
+        logger.warning(
+            '解析被登录检查拦截: platform=%s, urls=%d, loaded_cookie_keys=%s, required=%s',
+            platform.name,
+            len(urls),
+            cookie_keys,
+            list(platform.session_cookie_names),
+        )
+        diag = diagnose_auth_missing(platform.display_name)
+        on_status(f'[!] {diag.title}：{diag.reason}')
+        blocked = ParseBatchResult(
+            total_urls=len(urls),
+            failures=[ParseFailureItem(index=0, url=urls[0], diagnosis=diag)],
+            auth_blocked=True,
+        )
+        return None, blocked
+    return cookies, None
+
+
+def _emit_batch_summary(result: ParseBatchResult, on_status) -> None:
+    """Emit the final status line summarizing a completed/cancelled parse batch."""
+    if result.cancelled:
+        if result.success_items > 0 or result.collection_count > 0:
+            parts = []
+            if result.success_items:
+                parts.append(f'{result.success_items} 个作品')
+            if result.collection_count:
+                parts.append(f'{result.collection_count} 个合集')
+            on_status(f'[OK] 已停止解析，已保留 {"、".join(parts)}')
+        else:
+            on_status('[*] 已停止解析')
+        return
+    if not result.failures:
+        if result.collection_count:
+            on_status(f'[OK] 解析完成（新增 {result.success_items} 个作品，{result.collection_count} 个合集待选集）')
+        else:
+            on_status(f'[OK] 全部解析成功，新增 {result.success_items} 个作品')
+        return
+    headline, _detail, _act, _lbl = summarize_failures([item.diagnosis for item in result.failures])
+    if result.success_items > 0 or result.collection_count > 0:
+        on_status(
+            f'[!] 部分解析失败: 新增 {result.success_items} 个作品, {result.collection_count} 个合集, '
+            f'{len(result.failures)} 条失败（{headline}）'
+        )
+    else:
+        on_status(f'[!] 解析失败 ({len(result.failures)}/{result.total_urls}): {headline}')
+
+
+def _parse_single_url(
+    platform, url: str, index: int, total: int, cookies: dict,
+    seen_collection_ids: set, failures: list, on_status, on_item, on_collection,
+    *, start_time=None, end_time=None, date_range_label: str = '',
+    expand_video_collection: bool = False, cancel_event=None,
+) -> tuple:
+    """Resolve and parse one URL, returning (added_items, added_collections)."""
+    resolved = url
+    t0 = time.monotonic()
+    try:
+        resolved = resolve_url_strict(platform, url)
+        if resolved != url:
+            logger.info(
+                '短链展开 (%d/%d): platform=%s, raw=%s -> resolved=%s (%.2fs)',
+                index + 1, total, platform.name, url, resolved, time.monotonic() - t0,
+            )
+        if _is_cancelled(cancel_event):
+            return 0, 0
+        collection_id = platform.extract_collection_id(resolved)
+        if collection_id:
+            ok = _parse_collection(
+                platform, collection_id, cookies, index, total, url, resolved,
+                seen_collection_ids, failures, on_status, on_collection, cancel_event=cancel_event,
+            )
+            return 0, (1 if ok else 0)
+        video_id = platform.extract_video_id(resolved)
+        if video_id:
+            info = platform.get_video_info(video_id, cookies)
+            if _is_cancelled(cancel_event):
+                return 0, 0
+            belong_cid = (info.extra or {}).get('collection_id')
+            auto_expand = bool((info.extra or {}).get('auto_expand_collection'))
+            if (expand_video_collection or auto_expand) and belong_cid:
+                ok = _parse_collection(
+                    platform, belong_cid, cookies, index, total, url, resolved,
+                    seen_collection_ids, failures, on_status, on_collection, cancel_event=cancel_event,
+                )
+                return 0, (1 if ok else 0)
+            on_item(info, platform)
+            on_status(_format_video_ok_status(index, total, info, belong_cid))
+            return 1, 0
+        profile_id = platform.extract_profile_id(resolved)
+        if profile_id:
+            count = _parse_profile(
+                platform, profile_id, cookies, index, total, url, resolved,
+                failures, on_status, on_item, start_time=start_time, end_time=end_time,
+                date_range_label=date_range_label, cancel_event=cancel_event,
+            )
+            return count, 0
+        logger.warning('无法识别链接 (%d/%d): platform=%s, raw=%s, resolved=%s', index + 1, total, platform.name, url, resolved)
+        diag = diagnose_unrecognized_url(url, resolved, platform.display_name)
+        failures.append(ParseFailureItem(index, url, diag, resolved))
+        on_status(f'[!] ({index + 1}/{total}) {diag.title}: {url[:50]}')
+    except Exception as exc:
+        status_code = getattr(exc, 'status_code', None)
+        if status_code is None and getattr(exc, 'response', None) is not None:
+            status_code = getattr(exc.response, 'status_code', None)
+        logger.error(
+            '解析异常 (%d/%d): platform=%s, raw=%s, resolved=%s, exc_type=%s, status_code=%s, elapsed=%.2fs, detail=%s',
+            index + 1, total, platform.name, url, resolved, type(exc).__name__, status_code, time.monotonic() - t0, exc,
+            exc_info=True,
+        )
+        diag = diagnose_parse_error(exc, url, resolved, platform.display_name)
+        failures.append(ParseFailureItem(index, url, diag, resolved))
+        on_status(f'[!] ({index + 1}/{total}) {diag.title}（{exc}）')
+    return 0, 0
+
+
 def run_batch_parse(
     platform,
     urls: list,
@@ -186,15 +325,18 @@ def run_batch_parse(
     expand_video_collection: bool = False,
     cancel_event=None,
 ) -> ParseBatchResult:
-    cookies = cookies_loader(platform.name)
-    if not cookies or not any(cookies.get(name) for name in platform.session_cookie_names):
-        diag = diagnose_auth_missing(platform.display_name)
-        on_status(f'[!] {diag.title}：{diag.reason}')
-        return ParseBatchResult(
-            total_urls=len(urls),
-            failures=[ParseFailureItem(index=0, url=urls[0], diagnosis=diag)],
-            auth_blocked=True,
-        )
+    cookies, blocked = _check_session_auth(platform, urls, cookies_loader, on_status)
+    if blocked is not None:
+        return blocked
+
+    logger.info(
+        '开始批量解析: platform=%s, total=%d, date_range=%s, expand_collection=%s, cookie_keys=%d',
+        platform.name,
+        len(urls),
+        date_range_label or '-',
+        expand_video_collection,
+        len(cookies),
+    )
 
     total = len(urls)
     success = 0
@@ -205,92 +347,21 @@ def run_batch_parse(
     for index, url in enumerate(urls):
         if _is_cancelled(cancel_event):
             break
-        resolved = url
-        try:
-            resolved = resolve_url_strict(platform, url)
-            if _is_cancelled(cancel_event):
-                break
+        added_items, added_collections = _parse_single_url(
+            platform, url, index, total, cookies, seen_collection_ids, failures,
+            on_status, on_item, on_collection,
+            start_time=start_time, end_time=end_time, date_range_label=date_range_label,
+            expand_video_collection=expand_video_collection, cancel_event=cancel_event,
+        )
+        success += added_items
+        collection_count += added_collections
 
-            collection_id = platform.extract_collection_id(resolved)
-            if collection_id:
-                if _parse_collection(
-                    platform, collection_id, cookies, index, total, url, resolved,
-                    seen_collection_ids, failures, on_status, on_collection,
-                    cancel_event=cancel_event,
-                ):
-                    collection_count += 1
-                continue
-
-            video_id = platform.extract_video_id(resolved)
-            if video_id:
-                info = platform.get_video_info(video_id, cookies)
-                if _is_cancelled(cancel_event):
-                    break
-                belong_cid = (info.extra or {}).get('collection_id')
-                auto_expand = bool((info.extra or {}).get('auto_expand_collection'))
-                if (expand_video_collection or auto_expand) and belong_cid:
-                    if _parse_collection(
-                        platform, belong_cid, cookies, index, total, url, resolved,
-                        seen_collection_ids, failures, on_status, on_collection,
-                        cancel_event=cancel_event,
-                    ):
-                        collection_count += 1
-                    continue
-                on_item(info, platform)
-                on_status(_format_video_ok_status(index, total, info, belong_cid))
-                success += 1
-                continue
-
-            profile_id = platform.extract_profile_id(resolved)
-            if profile_id:
-                success += _parse_profile(
-                    platform, profile_id, cookies, index, total, url, resolved,
-                    failures, on_status, on_item,
-                    start_time=start_time,
-                    end_time=end_time,
-                    date_range_label=date_range_label,
-                    cancel_event=cancel_event,
-                )
-                continue
-
-            diag = diagnose_unrecognized_url(url, resolved, platform.display_name)
-            failures.append(ParseFailureItem(index, url, diag, resolved))
-            on_status(f'[!] ({index + 1}/{total}) {diag.title}: {url[:50]}')
-        except Exception as exc:
-            diag = diagnose_parse_error(exc, url, resolved, platform.display_name)
-            failures.append(ParseFailureItem(index, url, diag, resolved))
-            on_status(f'[!] ({index + 1}/{total}) {diag.title}（{exc}）')
-
-    cancelled = _is_cancelled(cancel_event)
     result = ParseBatchResult(
         total_urls=total,
         success_items=success,
         collection_count=collection_count,
         failures=failures,
-        cancelled=cancelled,
+        cancelled=_is_cancelled(cancel_event),
     )
-    if cancelled:
-        if success > 0 or collection_count > 0:
-            parts = []
-            if success:
-                parts.append(f'{success} 个作品')
-            if collection_count:
-                parts.append(f'{collection_count} 个合集')
-            on_status(f'[OK] 已停止解析，已保留 {"、".join(parts)}')
-        else:
-            on_status('[*] 已停止解析')
-    elif not failures:
-        if collection_count:
-            on_status(f'[OK] 解析完成（新增 {success} 个作品，{collection_count} 个合集待选集）')
-        else:
-            on_status(f'[OK] 全部解析成功，新增 {success} 个作品')
-    else:
-        headline, _detail, _act, _lbl = summarize_failures([item.diagnosis for item in failures])
-        if success > 0 or collection_count > 0:
-            on_status(
-                f'[!] 部分解析失败: 新增 {success} 个作品, {collection_count} 个合集, '
-                f'{len(failures)} 条失败（{headline}）'
-            )
-        else:
-            on_status(f'[!] 解析失败 ({len(failures)}/{total}): {headline}')
+    _emit_batch_summary(result, on_status)
     return result

@@ -65,6 +65,16 @@ XIAOHONGSHU_BADGE_SVG = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
         font-family="Microsoft YaHei" font-size="8.5" font-weight="700">小红书</text>
 </svg>'''
 
+KUAISHOU_BADGE_SVG = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect x="1" y="1" width="30" height="30" rx="7.5" fill="#FF4906"/>
+  <circle cx="11.2" cy="11.2" r="4.1" fill="#FFFFFF"/>
+  <circle cx="11.2" cy="11.2" r="1.5" fill="#FF4906"/>
+  <circle cx="19.8" cy="10.6" r="4.6" fill="#FFFFFF"/>
+  <circle cx="19.8" cy="10.6" r="1.7" fill="#FF4906"/>
+  <rect x="7.4" y="15.2" width="14.2" height="9.2" rx="2.6" fill="#FFFFFF"/>
+  <path fill="#FFFFFF" d="M21.2 17.5 L25.6 15.2 C26.2 14.9 26.8 15.3 26.8 16.0 L26.8 23.6 C26.8 24.3 26.2 24.7 25.6 24.4 L21.2 22.1 Z"/>
+</svg>'''
+
 
 class InlineSvgIcon(FluentIconBase):
     """Vector FluentIconBase rendered directly from inline UTF-8 SVG markup."""
@@ -101,3 +111,4 @@ class InlineSvgIcon(FluentIconBase):
 DOUYIN_ICON = InlineSvgIcon(DOUYIN_BADGE_SVG)
 BILIBILI_ICON = InlineSvgIcon(BILIBILI_BADGE_SVG)
 XIAOHONGSHU_ICON = InlineSvgIcon(XIAOHONGSHU_BADGE_SVG)
+KUAISHOU_ICON = InlineSvgIcon(KUAISHOU_BADGE_SVG)

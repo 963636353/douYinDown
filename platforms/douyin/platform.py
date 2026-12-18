@@ -1,5 +1,6 @@
 import time
 from typing import Callable, List, Optional
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import requests
 
@@ -47,6 +48,32 @@ class DouyinPlatform(BasePlatform):
     def build_download_headers(self, cookies: dict) -> dict:
         return api.build_headers(cookies)
 
+    def normalize_login_page_url(self, url: str) -> str:
+        parts = urlsplit(url)
+        if not parts.scheme or not parts.netloc:
+            return url
+        path = parts.path
+        while '//' in path:
+            path = path.replace('//', '/')
+        return urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
+
+    def inspect_login_recovery(self, url: str, page_text: str) -> Optional[str]:
+        is_sso = 'passport/sso/login/callback' in (url or '')
+        if is_sso:
+            tickets = parse_qs(urlsplit(url).query, keep_blank_values=True).get('ticket', [])
+            if any(ticket.strip() for ticket in tickets):
+                return 'ticket_wait'
+        compact_text = (page_text or '').replace(' ', '')
+        if (
+            is_sso
+            or 'error_code=3' in (url or '')
+            or '"error_code":3' in compact_text
+            or "'error_code':3" in compact_text
+            or '缺少参数' in (page_text or '')
+        ):
+            return 'reopen'
+        return None
+
     def get_video_info(self, video_id: str, cookies: dict) -> VideoInfo:
         params = api.build_params(video_id)
         for attempt in range(3):
@@ -80,6 +107,56 @@ class DouyinPlatform(BasePlatform):
             raise Exception(f'Video unavailable: {reason}')
 
         return self._video_info_from_aweme(detail, video_id)
+
+    def _resolve_aweme_info(self, aweme: dict, aweme_id: str, cookies: dict) -> Optional[VideoInfo]:
+        try:
+            return self._video_info_from_aweme(aweme, aweme_id)
+        except Exception:
+            try:
+                return self.get_video_info(aweme_id, cookies)
+            except Exception:
+                return None
+
+    def _next_page_cursor(self, label: str, page: int, raw_cursor, seen_cursors: set, found: int) -> int:
+        next_cursor = self._to_int(raw_cursor)
+        if next_cursor is None or next_cursor < 0:
+            raise RuntimeError(f'{label}第 {page} 页返回无效分页游标，解析未完成（已找到 {found} 个视频）')
+        if next_cursor in seen_cursors:
+            if label == '合集':
+                raise RuntimeError(f'{label}第 {page} 页返回无效分页游标，解析未完成（已找到 {found} 个视频）')
+            raise RuntimeError(f'{label}第 {page} 页返回重复分页游标，解析未完成（已找到 {found} 个视频）')
+        return next_cursor
+
+    def _apply_collection_episode_metadata(
+        self,
+        videos: List[VideoInfo],
+        episodes: List[Optional[int]],
+        collection_id: str,
+        collection_title: str,
+    ) -> None:
+        subdir = self.sanitize_filename(collection_title)
+        used_episodes = set()
+        resolved_episodes: List[int] = []
+        for idx, ep in enumerate(episodes, start=1):
+            final_ep = ep if (ep and ep not in used_episodes) else idx
+            used_episodes.add(final_ep)
+            resolved_episodes.append(final_ep)
+
+        pad_width = max(2, len(str(max(resolved_episodes, default=len(videos)))))
+        for info, ep in zip(videos, resolved_episodes):
+            base_name = info.extra.get('filename') or f'{info.video_id}.mp4'
+            prefix = f'{ep:0{pad_width}d}_'
+            info.extra.update({
+                'collection_id': collection_id,
+                'collection_title': collection_title,
+                'subdir': subdir,
+                'episode': ep,
+                'episode_prefix': prefix,
+                'filename': f'{prefix}{base_name}',
+                'preserve_filename': True,
+            })
+            if info.extra.get('image_folder'):
+                info.extra['image_folder'] = f'{prefix}{info.extra["image_folder"]}'
 
     def get_profile_videos(
         self,
@@ -139,13 +216,9 @@ class DouyinPlatform(BasePlatform):
                         should_stop_after_page = True
                     continue
 
-                try:
+                if info is None:
+                    info = self._resolve_aweme_info(aweme, aweme_id, cookies)
                     if info is None:
-                        info = self._video_info_from_aweme(aweme, aweme_id)
-                except Exception:
-                    try:
-                        info = self.get_video_info(aweme_id, cookies)
-                    except Exception:
                         continue
 
                 if info.publish_time is None and publish_time is not None:
@@ -163,13 +236,7 @@ class DouyinPlatform(BasePlatform):
             if should_stop_after_page or not has_more or (cancel_event is not None and cancel_event.is_set()):
                 break
 
-            next_cursor = self._to_int(data.get('max_cursor'))
-            if next_cursor is None or next_cursor < 0:
-                raise RuntimeError(f'主页第 {page} 页返回无效分页游标，解析未完成（已找到 {len(videos)} 个视频）')
-            if next_cursor in seen_cursors:
-                raise RuntimeError(f'主页第 {page} 页返回重复分页游标，解析未完成（已找到 {len(videos)} 个视频）')
-
-            max_cursor = next_cursor
+            max_cursor = self._next_page_cursor('主页', page, data.get('max_cursor'), seen_cursors, len(videos))
             time.sleep(0.25)
         else:
             raise RuntimeError(f'主页达到分页上限，解析未完成（已找到 {len(videos)} 个视频）')
@@ -212,13 +279,9 @@ class DouyinPlatform(BasePlatform):
                 if mix_name and not collection_title:
                     collection_title = mix_name
 
-                try:
-                    info = self._video_info_from_aweme(aweme, aweme_id)
-                except Exception:
-                    try:
-                        info = self.get_video_info(aweme_id, cookies)
-                    except Exception:
-                        continue
+                info = self._resolve_aweme_info(aweme, aweme_id, cookies)
+                if info is None:
+                    continue
 
                 seen_video_ids.add(info.video_id)
                 videos.append(info)
@@ -230,40 +293,14 @@ class DouyinPlatform(BasePlatform):
             if not has_more or (cancel_event is not None and cancel_event.is_set()):
                 break
 
-            next_cursor = self._to_int(data.get('cursor'))
-            if next_cursor is None or next_cursor < 0 or next_cursor in seen_cursors:
-                raise RuntimeError(f'合集第 {page} 页返回无效分页游标，解析未完成（已找到 {len(videos)} 个视频）')
-
-            cursor = next_cursor
+            cursor = self._next_page_cursor('合集', page, data.get('cursor'), seen_cursors, len(videos))
             time.sleep(0.25)
         else:
             raise RuntimeError(f'合集达到分页上限，解析未完成（已找到 {len(videos)} 个视频）')
 
         if not collection_title:
             collection_title = self._fetch_mix_title(collection_id, cookies) or f'合集_{collection_id}'
-        subdir = self.sanitize_filename(collection_title)
-        used_episodes = set()
-        resolved_episodes: List[int] = []
-        for idx, ep in enumerate(episodes, start=1):
-            final_ep = ep if (ep and ep not in used_episodes) else idx
-            used_episodes.add(final_ep)
-            resolved_episodes.append(final_ep)
-
-        pad_width = max(2, len(str(max(resolved_episodes, default=len(videos)))))
-        for info, ep in zip(videos, resolved_episodes):
-            base_name = info.extra.get('filename') or f'{info.video_id}.mp4'
-            prefix = f'{ep:0{pad_width}d}_'
-            info.extra.update({
-                'collection_id': collection_id,
-                'collection_title': collection_title,
-                'subdir': subdir,
-                'episode': ep,
-                'episode_prefix': prefix,
-                'filename': f'{prefix}{base_name}',
-                'preserve_filename': True,
-            })
-            if info.extra.get('image_folder'):
-                info.extra['image_folder'] = f'{prefix}{info.extra["image_folder"]}'
+        self._apply_collection_episode_metadata(videos, episodes, collection_id, collection_title)
 
         return CollectionInfo(
             collection_id=collection_id,

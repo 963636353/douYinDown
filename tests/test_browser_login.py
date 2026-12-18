@@ -94,3 +94,37 @@ class BrowserLoginTest(unittest.TestCase):
         self.assertIn('扫码登录超时', self.messages[-1])
         self.assertEqual({'sessionid': 'test-session'}, cookie_manager.load_cookies('douyin'))
         self.browser.close.assert_called_once_with()
+
+    def test_auto_login_prompt_captures_initial_cookies_early_without_blocking_click(self):
+        guest_cookie = {'name': 'web_session', 'value': 'guest-1', 'domain': '.xiaohongshu.com', 'expires': -1}
+        real_cookie = {'name': 'web_session', 'value': 'user-2', 'domain': '.xiaohongshu.com', 'expires': -1}
+        id_token = {'name': 'id_token', 'value': 'tok-1', 'domain': '.xiaohongshu.com', 'expires': -1}
+        captured_initials = []
+
+        def custom_check(_page, cookies, initial_cookies):
+            captured_initials.append(dict(initial_cookies))
+            return any(c['name'] == 'id_token' for c in cookies)
+
+        self.platform = SimpleNamespace(
+            name='xiaohongshu',
+            display_name='小红书',
+            login_url='https://www.xiaohongshu.com/explore',
+            cookie_domain='.xiaohongshu.com',
+            session_cookie_names=['web_session', 'id_token'],
+            auto_shows_login_prompt=True,
+            has_login_prompt=lambda _page: True,
+            is_browser_logged_in=custom_check,
+        )
+        self.page.url = self.platform.login_url
+        # 1st call: initial_cookies capture before click; 2nd: poll loop; 3rd: settle wait
+        self.context.cookies.side_effect = [
+            [guest_cookie],
+            [real_cookie, id_token],
+            [real_cookie, id_token],
+        ]
+
+        result = self.login()
+        self.assertEqual({'web_session': 'user-2', 'id_token': 'tok-1'}, result)
+        self.assertEqual([{'web_session': 'guest-1'}], captured_initials)
+        self.page.get_by_text.assert_not_called()
+        self.scan_ready.assert_called_once_with('请在浏览器中扫码')

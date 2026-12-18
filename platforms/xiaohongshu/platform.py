@@ -44,6 +44,10 @@ class XiaohongshuPlatform(BasePlatform):
     def session_cookie_names(self) -> list:
         return ['web_session', 'id_token']
 
+    @property
+    def queue_item_extra_keys(self) -> tuple:
+        return ('lazy_resolve', 'xhs_note_ref', 'caption_text')
+
     def extract_video_id(self, url: str) -> Optional[str]:
         return extract_note_ref(url)
 
@@ -119,6 +123,32 @@ class XiaohongshuPlatform(BasePlatform):
             'caption_text': extra.get('caption_text', ''),
         }
 
+    @property
+    def auto_shows_login_prompt(self) -> bool:
+        return True
+
+    @staticmethod
+    def has_login_prompt(page) -> bool:
+        """Return True once Xiaohongshu's auto-popup login/QR modal is visibly rendered."""
+        with suppress(Exception):
+            return bool(
+                page.evaluate(
+                    """() => {
+                        const els = document.querySelectorAll('.login-container, .qrcode-img');
+                        for (const el of els) {
+                            const style = window.getComputedStyle(el);
+                            if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+                                continue;
+                            }
+                            const rect = el.getBoundingClientRect();
+                            if (rect.width > 0 && rect.height > 0) return true;
+                        }
+                        return false;
+                    }"""
+                )
+            )
+        return False
+
     @staticmethod
     def is_browser_logged_in(page, cookies: list, initial_cookies: dict) -> bool:
         """Detect real Xiaohongshu login while ignoring guest `web_session` cookies."""
@@ -128,25 +158,46 @@ class XiaohongshuPlatform(BasePlatform):
         if not web_session and not id_token:
             return False
 
+        # In a fresh browser context, `id_token` is only issued after real user authentication.
+        if id_token:
+            return True
+
         initial_session = str((initial_cookies or {}).get('web_session') or '').strip()
-        initial_id_token = str((initial_cookies or {}).get('id_token') or '').strip()
-        cookie_upgraded = bool(
-            (id_token and id_token != initial_id_token)
-            or (web_session and web_session != initial_session)
-        )
-        if not cookie_upgraded:
-            return False
+        session_upgraded = bool(web_session and initial_session and web_session != initial_session)
 
         with suppress(Exception):
             dom_logged_in = page.evaluate(
                 """() => {
+                    const isVisible = (el) => {
+                        if (!el) return false;
+                        const style = window.getComputedStyle(el);
+                        if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+                            return false;
+                        }
+                        const rect = el.getBoundingClientRect();
+                        return rect.width > 0 && rect.height > 0;
+                    };
+                    for (const el of document.querySelectorAll('.login-container, .qrcode-img')) {
+                        if (isVisible(el)) return false;
+                    }
                     const s = window.__INITIAL_STATE__;
-                    if (s && s.user && s.user.loggedIn === true) return true;
-                    const hasProfileLink = !!document.querySelector('a[href*="/user/profile/"]');
-                    const loginModal = document.querySelector('.login-container, .qrcode-img');
-                    return hasProfileLink && !loginModal;
+                    if (s && s.user) {
+                        const logged = s.user.loggedIn;
+                        if (logged === true || (logged && logged._value === true) || (logged && logged.value === true)) {
+                            return true;
+                        }
+                    }
+                    const navSel = '.side-bar a[href*="/user/profile/"], nav a[href*="/user/profile/"], a.user[href*="/user/profile/"]';
+                    for (const a of document.querySelectorAll(navSel)) {
+                        if (isVisible(a)) return true;
+                    }
+                    for (const a of document.querySelectorAll('a[href*="/user/profile/"]')) {
+                        if (isVisible(a) && (a.textContent || '').trim() === '我') return true;
+                    }
+                    return false;
                 }"""
             )
             if dom_logged_in:
                 return True
-        return bool(id_token and id_token != initial_id_token)
+
+        return session_upgraded and not XiaohongshuPlatform.has_login_prompt(page)

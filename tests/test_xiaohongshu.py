@@ -215,9 +215,32 @@ class XiaohongshuCoreTests(unittest.TestCase):
         self.assertFalse(
             XiaohongshuPlatform.is_browser_logged_in(fake_page, guest, {'web_session': 'guest_sess_1'})
         )
+        self.assertFalse(
+            XiaohongshuPlatform.is_browser_logged_in(fake_page, guest, {})
+        )
 
-        fake_page.evaluate.return_value = True
+        # Real login issuing id_token must pass immediately even if initial_cookies raced.
+        with_token = [{'name': 'web_session', 'value': 'real_sess'}, {'name': 'id_token', 'value': 'tok_real'}]
+        self.assertTrue(
+            XiaohongshuPlatform.is_browser_logged_in(fake_page, with_token, {'web_session': 'real_sess', 'id_token': 'tok_real'})
+        )
+
+        # Upgraded web_session with hidden/gone login modal passes even without id_token.
         upgraded = [{'name': 'web_session', 'value': 'real_user_sess_2'}]
+        fake_page.evaluate.side_effect = [False, False]
+        self.assertTrue(
+            XiaohongshuPlatform.is_browser_logged_in(fake_page, upgraded, {'web_session': 'guest_sess_1'})
+        )
+
+        # Upgraded web_session while login modal is still visible must wait.
+        fake_page.evaluate.side_effect = [False, True]
+        self.assertFalse(
+            XiaohongshuPlatform.is_browser_logged_in(fake_page, upgraded, {'web_session': 'guest_sess_1'})
+        )
+
+        # DOM confirmed logged in passes cleanly.
+        fake_page.evaluate.side_effect = None
+        fake_page.evaluate.return_value = True
         self.assertTrue(
             XiaohongshuPlatform.is_browser_logged_in(fake_page, upgraded, {'web_session': 'guest_sess_1'})
         )

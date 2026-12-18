@@ -15,6 +15,52 @@ ACTION_RETRY_DOWNLOAD = 'retry_download'
 ACTION_SWITCH_BILIBILI = 'switch_bilibili'
 ACTION_SWITCH_DOUYIN = 'switch_douyin'
 ACTION_SWITCH_XIAOHONGSHU = 'switch_xiaohongshu'
+ACTION_SWITCH_KUAISHOU = 'switch_kuaishou'
+
+_SWITCH_PLATFORM_ACTIONS = {
+    'B站': ACTION_SWITCH_BILIBILI,
+    '抖音': ACTION_SWITCH_DOUYIN,
+    '小红书': ACTION_SWITCH_XIAOHONGSHU,
+    '快手': ACTION_SWITCH_KUAISHOU,
+}
+
+SWITCH_ACTION_TO_PLATFORM = {
+    ACTION_SWITCH_BILIBILI: 'bilibili',
+    ACTION_SWITCH_DOUYIN: 'douyin',
+    ACTION_SWITCH_XIAOHONGSHU: 'xiaohongshu',
+    ACTION_SWITCH_KUAISHOU: 'kuaishou',
+}
+
+_SHORT_LINK_DOMAINS = (
+    'v.douyin.com',
+    'b23.tv',
+    'bili2233.cn',
+    'xhslink.com',
+    'v.kuaishou.com',
+)
+
+_PLATFORM_FORMAT_HINTS = {
+    '抖音': '建议使用抖音 App「分享 → 复制链接」，或粘贴包含 /video/、/note/、/collection/ 的网页地址。',
+    'B站': '建议使用 B 站「分享 → 复制链接」，或粘贴包含 BV/av 号、b23.tv、合集或 UP 主空间的完整网址。',
+    '小红书': '建议使用小红书 App「分享 → 复制链接」，或粘贴包含 /explore/、/discovery/item/、/user/profile/ 的完整网址。',
+    '快手': '建议使用快手 App「分享 → 复制链接」，或粘贴包含 /short-video/、/profile/、/collection/ 的完整网址。',
+}
+
+_PLATFORM_UNAVAILABLE_HINTS = {
+    '小红书': '请从小红书 App「分享 → 复制链接」复制包含 xsec_token 的完整链接，并确认笔记未被删除或设为私密。',
+    'B站': '请先在 B 站确认该视频/番剧仍可正常播放；若需登录或大会员权限，请使用对应账号扫码登录。',
+    '快手': '请先在快手 App 中确认该作品仍可正常打开；若为私密作品，请确认登录账号具有访问权限。',
+}
+
+
+def platform_for_switch_action(action_type: str) -> Optional[str]:
+    """Return target platform key for a cross-platform switch action, or None."""
+    return SWITCH_ACTION_TO_PLATFORM.get(action_type)
+
+
+def is_switch_platform_action(action_type: str) -> bool:
+    """Return True if action_type navigates to another supported platform tab."""
+    return action_type in SWITCH_ACTION_TO_PLATFORM
 
 _OTHER_PLATFORMS = (
     ('douyin.com', '抖音'),
@@ -26,6 +72,8 @@ _OTHER_PLATFORMS = (
     ('xhslink.com', '小红书'),
     ('kuaishou.com', '快手'),
     ('chenzhongtech.com', '快手'),
+    ('kuaishouapp.com', '快手'),
+    ('gifshow.com', '快手'),
     ('weibo.com', '微博'),
     ('weibo.cn', '微博'),
     ('youtu.be', 'YouTube'),
@@ -136,36 +184,15 @@ def diagnose_unrecognized_url(
 
     other = _detect_other_platform(target)
     if other and other != platform_display:
-        if other == 'B站':
+        switch_action = _SWITCH_PLATFORM_ACTIONS.get(other)
+        if switch_action:
             return ErrorDiagnosis(
                 category='unsupported_platform',
-                title='当前页面不支持B站链接',
-                reason=f'检测到这是B站链接，当前处于「{platform_display}下载」页面。',
-                suggestion='请点击右侧「转到B站下载」，将自动切换页面并带入链接。',
-                action_type=ACTION_SWITCH_BILIBILI,
-                action_label='转到B站下载',
-                raw_detail=target,
-                severity='warning',
-            )
-        if other == '抖音':
-            return ErrorDiagnosis(
-                category='unsupported_platform',
-                title='当前页面不支持抖音链接',
-                reason=f'检测到这是抖音链接，当前处于「{platform_display}下载」页面。',
-                suggestion='请点击右侧「转到抖音下载」，将自动切换页面并带入链接。',
-                action_type=ACTION_SWITCH_DOUYIN,
-                action_label='转到抖音下载',
-                raw_detail=target,
-                severity='warning',
-            )
-        if other == '小红书':
-            return ErrorDiagnosis(
-                category='unsupported_platform',
-                title='当前页面不支持小红书链接',
-                reason=f'检测到这是小红书链接，当前处于「{platform_display}下载」页面。',
-                suggestion='请点击右侧「转到小红书下载」，将自动切换页面并带入链接。',
-                action_type=ACTION_SWITCH_XIAOHONGSHU,
-                action_label='转到小红书下载',
+                title=f'当前页面不支持{other}链接',
+                reason=f'检测到这是{other}链接，当前处于「{platform_display}下载」页面。',
+                suggestion=f'请点击右侧「转到{other}下载」，将自动切换页面并带入链接。',
+                action_type=switch_action,
+                action_label=f'转到{other}下载',
                 raw_detail=target,
                 severity='warning',
             )
@@ -198,14 +225,10 @@ def diagnose_unrecognized_url(
             severity='warning',
         )
 
-    if platform_display == '小红书':
-        format_suggestion = (
-            '建议使用小红书 App「分享 → 复制链接」，或粘贴包含 /explore/、/discovery/item/、/user/profile/ 的完整网址。'
-        )
-    else:
-        format_suggestion = (
-            '建议使用抖音 App「分享 → 复制链接」，或粘贴包含 /video/、/note/、/collection/ 的网页地址。'
-        )
+    format_suggestion = _PLATFORM_FORMAT_HINTS.get(
+        platform_display,
+        f'请使用{platform_display}官方「分享 → 复制链接」获取完整作品、合集或主页地址后再试。',
+    )
     return ErrorDiagnosis(
         category='invalid_url_format',
         title='链接格式暂不支持或不够完整',
@@ -237,7 +260,7 @@ def diagnose_empty_result(
             category='empty_result',
             title='合集内暂无可下载作品',
             reason='合集接口未返回可下载内容，可能合集为空、已下架或需要重新登录。',
-            suggestion='可确认合集在抖音中能否正常播放，或重新登录后再试。',
+            suggestion='可确认合集在原平台中能否正常播放，或重新登录后再试。',
             action_type=ACTION_GO_LOGIN,
             action_label='去登录',
             raw_detail=raw_detail,
@@ -266,12 +289,7 @@ def diagnose_parse_error(
 
     if _is_network_exception(exc, lower):
         url_l = (url or '').lower()
-        is_short = (
-            '短链展开失败' in raw
-            or 'v.douyin.com' in url_l
-            or 'b23.tv' in url_l
-            or 'xhslink.com' in url_l
-        )
+        is_short = '短链展开失败' in raw or any(domain in url_l for domain in _SHORT_LINK_DOMAINS)
         title = '短链展开失败，网络似乎不通' if is_short else '网络连接异常，接口请求失败'
         return ErrorDiagnosis(
             category='network',
@@ -331,10 +349,9 @@ def diagnose_parse_error(
         or 'status_self_see' in lower
         or '作品不可访问' in raw
     ):
-        unavail_suggestion = (
-            '请从小红书 App「分享 → 复制链接」复制包含 xsec_token 的完整链接，并确认笔记未被删除或设为私密。'
-            if platform_display == '小红书'
-            else '请先在抖音 App 中确认该作品仍可正常打开；若是好友可见作品，请用对应账号登录。'
+        unavail_suggestion = _PLATFORM_UNAVAILABLE_HINTS.get(
+            platform_display,
+            f'请先在{platform_display}中确认该作品仍可正常打开；若是好友可见作品，请用对应账号登录。',
         )
         return ErrorDiagnosis(
             category='video_unavailable',

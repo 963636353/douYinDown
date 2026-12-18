@@ -1,17 +1,10 @@
-import logging
 import os
-import threading
 import uuid
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, time as datetime_time
 
-from PyQt5.QtCore import QDate, Qt, pyqtSignal
-from PyQt5.QtGui import QKeySequence
+from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (
     QButtonGroup,
-    QGridLayout,
     QHBoxLayout,
-    QShortcut,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -19,40 +12,25 @@ from PyQt5.QtWidgets import (
 from qfluentwidgets import (
     BodyLabel,
     CardWidget,
-    CheckBox,
     ComboBox,
-    DateEdit,
     FluentIcon as FIF,
     MessageBox,  # noqa: F401 - re-exported for test patch targets
     PrimaryPushButton,
     PushButton,
     RadioButton,
     StrongBodyLabel,
-    TextEdit,
 )
 
 from core.cookie_manager import load_cookies
-from core.download_runner import (
-    build_platform_headers,
-    execute_media_download,
-    is_video_download,
-    make_throttled_progress_cb,
-    open_path_in_explorer,
-    renumber_download_items,
-    resolve_open_target,
-)
+from core.download_runner import open_path_in_explorer
 from core.downloader import download_video
 from core.error_diagnosis import (
     ACTION_GO_LOGIN,
     ACTION_GO_SETTINGS,
     ACTION_RETRY_DOWNLOAD,
-    ACTION_RETRY_PARSE,
-    ACTION_SWITCH_BILIBILI,
-    ACTION_SWITCH_DOUYIN,
-    ACTION_SWITCH_XIAOHONGSHU,
     diagnose_download_error,
 )
-from core.parse_service import resolve_url_strict, run_batch_parse
+from core.parse_service import resolve_url_strict
 from core.paths import runtime_path
 from core.quality import (
     QUALITY_PREFERENCES,
@@ -60,8 +38,6 @@ from core.quality import (
     safe_int,
     select_quality_option,
 )
-from core.url_extractor import extract_urls
-from gui.collection_dialog import CollectionSelectDialog
 from gui.compact_style import (
     CARD_MARGINS,
     CARD_SPACING,
@@ -69,12 +45,15 @@ from gui.compact_style import (
     PAGE_SPACING,
     apply_compact_style,
 )
+from gui.download_batch_controller import DownloadBatchController, run_single_download_task
 from gui.download_feedback import (
     build_queue_item_spec,
     show_download_summary_dialog,
     show_toast,
 )
-from gui.error_widgets import DownloadErrorDialog, ParseFailureDialog, ParseNoticeBanner
+from gui.download_input_widgets import DateFilterCollectionRow, UrlInputRow
+from gui.download_parse_mixin import DownloadParseMixin
+from gui.error_widgets import DownloadErrorDialog, ParseNoticeBanner
 from gui.parse_progress_banner import ParseProgressBanner
 from gui.widgets import DownloadList, ProgressPanel
 
@@ -86,7 +65,14 @@ STATUS_DONE = '完成'
 STATUS_FAILED = '失败'
 
 
-class DownloadTab(QWidget):
+def _batch_attr(attr_name: str):
+    return property(
+        lambda self: getattr(self._batch, attr_name),
+        lambda self, value: setattr(self._batch, attr_name, value),
+    )
+
+
+class DownloadTab(DownloadParseMixin, QWidget):
     """Page for downloading videos from supported platforms."""
 
     status_message = pyqtSignal(str)
@@ -104,6 +90,20 @@ class DownloadTab(QWidget):
     download_done = pyqtSignal(str, str, str)
     download_failed = pyqtSignal(str, str, str)
     open_folder_requested = pyqtSignal(str)
+
+    # Compatibility proxies delegating batch state to DownloadBatchController.
+    _max_workers = _batch_attr('max_workers')
+    _executor = _batch_attr('executor')
+    _done_count = _batch_attr('done_count')
+    _total_count = _batch_attr('total_count')
+    _success_count = _batch_attr('success_count')
+    _failed_count = _batch_attr('failed_count')
+    _summary_shown = _batch_attr('summary_shown')
+    _dl_progress = _batch_attr('dl_progress')
+    _download_success_dirs = _batch_attr('success_dirs')
+    _download_success_paths = _batch_attr('success_paths')
+    _download_batch_label = _batch_attr('batch_label')
+    _batch_failed_diagnoses = _batch_attr('failed_diagnoses')
 
     def __init__(
         self,
@@ -130,18 +130,7 @@ class DownloadTab(QWidget):
         self.download_success_callback = download_success_callback
         self.navigate_callback = navigate_callback
         self._authorizing = False
-        self._max_workers = self._settings_max_concurrent()
-        self._executor = ThreadPoolExecutor(max_workers=self._max_workers)
-        self._done_count = 0
-        self._total_count = 0
-        self._success_count = 0
-        self._failed_count = 0
-        self._summary_shown = False
-        self._dl_progress = {}
-        self._download_success_dirs = []
-        self._download_success_paths = []
-        self._download_batch_label = '全部下载'
-        self._batch_failed_diagnoses = []
+        self._batch = DownloadBatchController(self.settings_getter())
         self._pending_collections = []
         self._selecting_collections = False
         self._last_parse_result = None
@@ -185,109 +174,82 @@ class DownloadTab(QWidget):
 
     def _build_input_card(self, root):
         input_card = CardWidget(self)
-        input_layout = QGridLayout(input_card)
-        input_layout.setContentsMargins(*CARD_MARGINS)
-        input_layout.setHorizontalSpacing(CARD_SPACING)
-        input_layout.setVerticalSpacing(CARD_SPACING)
+        card_layout = QVBoxLayout(input_card)
+        card_layout.setContentsMargins(*CARD_MARGINS)
+        card_layout.setSpacing(CARD_SPACING)
 
-        self.platform_label = BodyLabel('平台:', input_card)
-        self.platform_combo = ComboBox(input_card)
+        top_row = QWidget(input_card)
+        top_layout = QHBoxLayout(top_row)
+        top_layout.setContentsMargins(0, 0, 0, 0)
+        top_layout.setSpacing(8)
+
+        self.platform_label = BodyLabel('平台:', top_row)
+        self.platform_combo = ComboBox(top_row)
         self.platform_combo.setMinimumWidth(96)
         names = [p.display_name for p in self.platform_list]
         self.platform_combo.addItems(names)
         if names:
             self.platform_combo.setCurrentText(names[0])
-
-        col = 0
         if self._show_platform_selector:
-            input_layout.addWidget(self.platform_label, 0, col, Qt.AlignRight)
-            input_layout.addWidget(self.platform_combo, 0, col + 1)
-            col += 2
+            top_layout.addWidget(self.platform_label)
+            top_layout.addWidget(self.platform_combo)
         else:
             self.platform_label.hide()
             self.platform_combo.hide()
 
-        input_layout.addWidget(BodyLabel('类型:', input_card), 0, col, Qt.AlignRight)
-        media_box = QWidget(input_card)
-        media_layout = QHBoxLayout(media_box)
-        media_layout.setContentsMargins(0, 0, 0, 0)
-        media_layout.setSpacing(8)
-        self.video_radio = RadioButton('视频', media_box)
-        self.audio_radio = RadioButton('音频', media_box)
+        top_layout.addWidget(BodyLabel('类型:', top_row))
+        self.video_radio = RadioButton('视频', top_row)
+        self.audio_radio = RadioButton('音频', top_row)
         self.video_radio.setChecked(True)
         self.media_group = QButtonGroup(self)
         self.media_group.addButton(self.video_radio)
         self.media_group.addButton(self.audio_radio)
-        media_layout.addWidget(self.video_radio)
-        media_layout.addWidget(self.audio_radio)
-        input_layout.addWidget(media_box, 0, col + 1)
+        top_layout.addWidget(self.video_radio)
+        top_layout.addWidget(self.audio_radio)
 
-        input_layout.addWidget(BodyLabel('画质:', input_card), 0, col + 2, Qt.AlignRight)
-        self.quality_combo = ComboBox(input_card)
+        top_layout.addWidget(BodyLabel('画质:', top_row))
+        self.quality_combo = ComboBox(top_row)
         self.quality_combo.addItems([label for _, label in QUALITY_PREFERENCES])
-        default_quality_index = next(
-            (
-                index for index, (key, _label) in enumerate(QUALITY_PREFERENCES)
-                if key == 'default'
-            ),
-            0,
-        )
-        self.quality_combo.setCurrentIndex(default_quality_index)
+        default_idx = next((i for i, (k, _) in enumerate(QUALITY_PREFERENCES) if k == 'default'), 0)
+        self.quality_combo.setCurrentIndex(default_idx)
         self.quality_combo.setMinimumWidth(104)
         self.quality_combo.setMaximumWidth(136)
         self.quality_combo.currentIndexChanged.connect(self._apply_quality_to_pending_items)
         self.video_radio.toggled.connect(self._sync_quality_enabled)
         self.audio_radio.toggled.connect(self._sync_quality_enabled)
-        input_layout.addWidget(self.quality_combo, 0, col + 3, Qt.AlignLeft)
+        top_layout.addWidget(self.quality_combo)
+        top_layout.addStretch(1)
+        card_layout.addWidget(top_row)
 
-        filter_box = QWidget(input_card)
-        filter_layout = QHBoxLayout(filter_box)
-        filter_layout.setContentsMargins(0, 0, 0, 0)
-        filter_layout.setSpacing(6)
-        self.date_filter_check = CheckBox('主页按发布日期筛选', filter_box)
-        self.date_filter_check.setToolTip('仅对作者主页链接生效，不影响合集与单视频解析')
-        today = QDate.currentDate()
-        self.start_date_edit = DateEdit(filter_box)
-        self.start_date_edit.setDisplayFormat('yyyy-MM-dd')
-        self.start_date_edit.setDate(today.addDays(-30))
-        self.start_date_edit.setFixedWidth(148)
-        self.end_date_edit = DateEdit(filter_box)
-        self.end_date_edit.setDisplayFormat('yyyy-MM-dd')
-        self.end_date_edit.setDate(today)
-        self.end_date_edit.setFixedWidth(148)
-        self.date_filter_check.stateChanged.connect(self._sync_date_filter_enabled)
-        filter_layout.addWidget(self.date_filter_check)
-        filter_layout.addWidget(BodyLabel('开始:', filter_box))
-        filter_layout.addWidget(self.start_date_edit)
-        filter_layout.addWidget(BodyLabel('结束:', filter_box))
-        filter_layout.addWidget(self.end_date_edit)
-        filter_layout.addSpacing(10)
-        self.expand_collection_check = CheckBox('解析视频所属合集', filter_box)
-        self.expand_collection_check.setToolTip(
-            '勾选后，粘贴电脑浏览器合集页的视频链接时，将自动解析该视频所属的整个合集并选集'
+        self._attach_filter_row(
+            input_card,
+            card_layout,
+            date_tooltip='仅对作者主页链接生效，不影响合集与单视频解析',
+            collection_tooltip='勾选后，粘贴电脑浏览器合集页的视频链接时，将自动解析该视频所属的整个合集并选集',
         )
-        filter_layout.addWidget(self.expand_collection_check)
-        filter_layout.addStretch(1)
-        input_layout.addWidget(filter_box, 1, 0, 1, 7)
-
-        self.url_text = TextEdit(input_card)
-        # 分享内容可能携带网页配色；链接输入只接收纯文本。
-        self.url_text.setAcceptRichText(False)
-        self.url_text.setPlaceholderText(
-            '可直接粘贴分享文案、视频/图文链接、合集链接或作者主页链接，支持一次粘贴多条'
+        self._attach_url_row(
+            input_card,
+            card_layout,
+            '可直接粘贴分享文案、视频/图文链接、合集链接或作者主页链接，支持一次粘贴多条',
         )
-        self.url_text.setFixedHeight(84)
-        input_layout.addWidget(self.url_text, 2, 0, 1, 6)
-
-        self.parse_btn = PrimaryPushButton(FIF.SEARCH, '解析', input_card)
-        self.parse_btn.clicked.connect(self._parse_url)
-        input_layout.addWidget(self.parse_btn, 2, 6, Qt.AlignTop)
-        QShortcut(QKeySequence('Ctrl+Return'), self.url_text, self._parse_url)
-
-        input_layout.setColumnStretch(5, 1)
         self._sync_quality_enabled()
-        self._sync_date_filter_enabled()
         root.addWidget(input_card)
+
+    def _attach_filter_row(self, parent, layout, *, date_tooltip: str, collection_tooltip: str):
+        self._filter_row = DateFilterCollectionRow(
+            parent, date_tooltip=date_tooltip, collection_tooltip=collection_tooltip,
+        )
+        self.date_filter_check = self._filter_row.date_filter_check
+        self.start_date_edit = self._filter_row.start_date_edit
+        self.end_date_edit = self._filter_row.end_date_edit
+        self.expand_collection_check = self._filter_row.expand_collection_check
+        layout.addWidget(self._filter_row)
+
+    def _attach_url_row(self, parent, layout, placeholder: str):
+        self._url_row = UrlInputRow(placeholder, self._parse_url, parent)
+        self.url_text = self._url_row.url_text
+        self.parse_btn = self._url_row.parse_btn
+        layout.addWidget(self._url_row)
 
     def _build_list_and_progress(self, root):
         list_card = CardWidget(self)
@@ -334,14 +296,17 @@ class DownloadTab(QWidget):
         apply_compact_style(self)
 
     def _get_current_platform(self):
-        name = self.platform_combo.currentText()
-        for platform in self.platform_list:
-            if platform.display_name == name:
-                return platform
+        combo = getattr(self, 'platform_combo', None)
+        if combo is not None:
+            name = combo.currentText()
+            for platform in self.platform_list:
+                if platform.display_name == name:
+                    return platform
         return self.platform_list[0] if self.platform_list else None
 
     def _selected_media_type(self):
-        return 'audio' if self.audio_radio.isChecked() else 'video'
+        audio_radio = getattr(self, 'audio_radio', None)
+        return 'audio' if (audio_radio is not None and audio_radio.isChecked()) else 'video'
 
     def _selected_quality_preference(self):
         index = self.quality_combo.currentIndex()
@@ -350,26 +315,23 @@ class DownloadTab(QWidget):
         return 'highest'
 
     def _sync_quality_enabled(self, *_):
-        self.quality_combo.setEnabled(self.video_radio.isChecked())
+        video_radio = getattr(self, 'video_radio', None)
+        self.quality_combo.setEnabled(video_radio.isChecked() if video_radio is not None else True)
 
     def _sync_date_filter_enabled(self, *_):
-        enabled = self.date_filter_check.isChecked()
-        self.start_date_edit.setEnabled(enabled)
-        self.end_date_edit.setEnabled(enabled)
+        filter_row = getattr(self, '_filter_row', None)
+        if filter_row is not None:
+            filter_row.sync_enabled()
 
     def _profile_date_range(self):
-        if not self.date_filter_check.isChecked():
+        filter_row = getattr(self, '_filter_row', None)
+        if filter_row is None:
             return None, None, ''
+        return filter_row.date_range()
 
-        start_date = self.start_date_edit.date().toPyDate()
-        end_date = self.end_date_edit.date().toPyDate()
-        if start_date > end_date:
-            raise ValueError('开始日期不能晚于结束日期')
-
-        start_time = int(datetime.combine(start_date, datetime_time.min).timestamp())
-        end_time = int(datetime.combine(end_date, datetime_time.max).timestamp())
-        label = f'{start_date:%Y-%m-%d} 至 {end_date:%Y-%m-%d}'
-        return start_time, end_time, label
+    def _expand_collection_enabled(self) -> bool:
+        check = getattr(self, 'expand_collection_check', None)
+        return bool(check is not None and check.isChecked())
 
     def _video_quality_options(self, info):
         return build_video_quality_options(info)
@@ -407,66 +369,6 @@ class DownloadTab(QWidget):
     @staticmethod
     def _resolve_url_strict(platform, url):
         return resolve_url_strict(platform, url)
-
-    def _parse_url(self):
-        raw = self.url_text.toPlainText().strip()
-        if not raw:
-            self._show_warning('提示', '请先粘贴视频、合集或主页链接')
-            return
-        urls = extract_urls(raw)
-        if not urls:
-            self._show_warning('提示', '未在输入内容中找到有效链接，请检查粘贴内容')
-            return
-        self._start_parse_urls(urls)
-
-    def _start_parse_urls(self, urls):
-        platform = self._get_current_platform()
-        if not platform:
-            self._show_error('错误', '没有可用的平台')
-            return
-
-        try:
-            start_time, end_time, date_range_label = self._profile_date_range()
-        except ValueError as exc:
-            self._show_warning('日期范围', str(exc))
-            return
-        expand_video_collection = self.expand_collection_check.isChecked()
-
-        self._last_parse_result = None
-        self._parse_cancel_event = threading.Event()
-        cancel_event = self._parse_cancel_event
-        self.parse_notice_banner.hide()
-        self.parse_btn.setEnabled(False)
-        self.parse_btn.setText('解析中...')
-        self.url_text.setEnabled(False)
-        start_msg = f'[*] 已提取 {len(urls)} 个去重链接，正在解析...'
-        self.parse_progress_banner.start(start_msg)
-        self.status_message.emit(start_msg)
-
-        def _emit_parse_status(message):
-            self.status_message.emit(message)
-            self.parse_progress_updated.emit(message)
-
-        def _do_batch_parse():
-            batch_result = run_batch_parse(
-                platform,
-                urls,
-                cookies_loader=load_cookies,
-                on_status=_emit_parse_status,
-                on_item=self.add_item_requested.emit,
-                on_collection=self.collection_parsed.emit,
-                start_time=start_time,
-                end_time=end_time,
-                date_range_label=date_range_label,
-                expand_video_collection=expand_video_collection,
-                cancel_event=cancel_event,
-            )
-            self.parse_finished.emit(batch_result)
-            self.parse_done_requested.emit()
-            if not batch_result.failures and not batch_result.auth_blocked and not batch_result.cancelled:
-                self.clear_url_requested.emit()
-
-        threading.Thread(target=_do_batch_parse, daemon=True).start()
 
     def _selected_audio_format(self):
         return 'mp3'
@@ -510,40 +412,14 @@ class DownloadTab(QWidget):
         item['audio_backup_urls'] = list(
             selected_quality.get('audio_backup_urls') or extra.get('audio_backup_urls') or []
         )
-        for key in ('lazy_resolve', 'bili_kind', 'bvid', 'cid', 'ep_id', 'xhs_note_ref', 'caption_text'):
+        extra_keys = getattr(platform, 'queue_item_extra_keys', ('lazy_resolve', 'caption_text'))
+        for key in extra_keys:
             if key in extra:
                 item[key] = extra[key]
         item['save_caption'] = self._save_caption_enabled()
         item['convert_webp'] = self._convert_webp_enabled()
         if spec['images']:
             item['images'] = spec['images']
-
-    def _enqueue_collection(self, collection, platform):
-        self._pending_collections.append((collection, platform))
-
-    def _drain_pending_collections(self):
-        if self._selecting_collections:
-            return
-        self._selecting_collections = True
-        try:
-            while self._pending_collections:
-                collection, platform = self._pending_collections.pop(0)
-                dialog = CollectionSelectDialog(collection, self.window())
-                try:
-                    accepted = bool(dialog.exec())
-                    chosen = dialog.selected_videos() if accepted else []
-                finally:
-                    dialog.deleteLater()
-                if chosen:
-                    for info in chosen:
-                        self._add_item(info, platform)
-                    self.status_message.emit(
-                        f'[OK] 合集「{collection.title}」已加入 {len(chosen)}/{len(collection.videos)} 集到下载列表'
-                    )
-                else:
-                    self.status_message.emit(f'[*] 已取消添加合集「{collection.title}」')
-        finally:
-            self._selecting_collections = False
 
     def _download_dir_from_settings(self, settings=None):
         settings = settings if settings is not None else self.settings_getter()
@@ -559,107 +435,6 @@ class DownloadTab(QWidget):
                 subdir = (data.get('subdir') or '').strip()
                 target_dir = os.path.join(dl_dir, subdir) if subdir else dl_dir
                 data['filepath'] = os.path.join(target_dir, filename)
-
-    def _on_parse_progress_updated(self, message):
-        if self._parse_cancel_event is not None and not self._parse_cancel_event.is_set():
-            self.parse_progress_banner.update_status(message)
-
-    def _cancel_parse(self):
-        if self._parse_cancel_event is None or self._parse_cancel_event.is_set():
-            return
-        self._parse_cancel_event.set()
-        self.parse_progress_banner.mark_stopping()
-        self.status_message.emit('[*] 正在停止解析，已解析的作品将保留...')
-
-    def _all_parse_done(self):
-        self._parse_cancel_event = None
-        self.parse_progress_banner.finish()
-        self.parse_btn.setEnabled(True)
-        self.parse_btn.setText('解析')
-        self.url_text.setEnabled(True)
-        if self._pending_collections:
-            self._drain_pending_collections()
-
-    def _on_parse_finished(self, result):
-        self._last_parse_result = result
-        if result and result.failures:
-            self.parse_notice_banner.show_batch_result(result)
-        else:
-            self.parse_notice_banner.hide()
-
-    def _navigate_to(self, target):
-        if self.navigate_callback is not None:
-            self.navigate_callback(target)
-
-    def _login_navigation_target(self):
-        return 'login'
-
-    def _switch_to_other_platform(self, target_platform):
-        failed_urls = self._last_parse_result.failed_urls if self._last_parse_result else []
-        self.parse_notice_banner.hide()
-        if self.switch_platform_callback is not None:
-            self.switch_platform_callback(target_platform, failed_urls)
-        else:
-            self._navigate_to(target_platform)
-
-    def _handle_notice_action(self, action_type):
-        if action_type == ACTION_GO_LOGIN:
-            self._navigate_to(self._login_navigation_target())
-        elif action_type == ACTION_GO_SETTINGS:
-            self._navigate_to('settings')
-        elif action_type == ACTION_RETRY_PARSE:
-            self._retry_failed_parse_urls()
-        elif action_type == ACTION_SWITCH_BILIBILI:
-            self._switch_to_other_platform('bilibili')
-        elif action_type == ACTION_SWITCH_DOUYIN:
-            self._switch_to_other_platform('douyin')
-        elif action_type == ACTION_SWITCH_XIAOHONGSHU:
-            self._switch_to_other_platform('xiaohongshu')
-
-    def _retry_failed_parse_urls(self):
-        if not self._last_parse_result:
-            return
-        if self._last_parse_result.auth_blocked:
-            self._parse_url()
-            return
-        failed_urls = self._last_parse_result.failed_urls
-        if failed_urls:
-            self._start_parse_urls(failed_urls)
-
-    def _keep_failed_urls_in_input(self):
-        if not self._last_parse_result:
-            return
-        failed_urls = self._last_parse_result.failed_urls
-        if failed_urls:
-            self.url_text.setPlainText('\n'.join(failed_urls))
-            self._show_info('已更新输入框', f'已仅保留 {len(failed_urls)} 条失败链接，可修改后重新解析')
-
-    def _open_parse_failure_dialog(self):
-        if not self._last_parse_result or not self._last_parse_result.failures:
-            return
-        dialog = ParseFailureDialog(self._last_parse_result, self.window())
-        try:
-            dialog.exec()
-            action = dialog.selected_action
-        finally:
-            dialog.deleteLater()
-        if action == ACTION_GO_LOGIN:
-            self._navigate_to(self._login_navigation_target())
-        elif action == ACTION_GO_SETTINGS:
-            self._navigate_to('settings')
-        elif action == ACTION_SWITCH_BILIBILI:
-            self._switch_to_other_platform('bilibili')
-        elif action == ACTION_SWITCH_DOUYIN:
-            self._switch_to_other_platform('douyin')
-        elif action == ACTION_SWITCH_XIAOHONGSHU:
-            self._switch_to_other_platform('xiaohongshu')
-        elif action == 'retry_failed':
-            self._retry_failed_parse_urls()
-        elif action == 'keep_failed':
-            self._keep_failed_urls_in_input()
-
-    def url_text_clear(self):
-        self.url_text.clear()
 
     def _start_all_downloads(self):
         self._apply_quality_to_pending_items()
@@ -692,29 +467,16 @@ class DownloadTab(QWidget):
             if not authorized:
                 return
         self._sync_executor_workers()
-        self._total_count = len(iids)
-        self._done_count = 0
-        self._success_count = 0
-        self._failed_count = 0
-        self._summary_shown = False
-        self._dl_progress = {iid: {'down': 0, 'total': 0} for iid in iids}
-        self._download_success_dirs = []
-        self._download_success_paths = []
-        self._download_batch_label = batch_label
-        self._batch_failed_diagnoses = []
         self._set_download_buttons_enabled(False)
-
-        if renumber:
-            renumber_download_items(self.download_list.item_data, iids)
-
-        headers_by_platform = build_platform_headers(
-            self.download_list.item_data, iids, self.platforms, load_cookies
+        headers_by_platform = self._batch.begin_batch(
+            iids, batch_label, self.download_list.item_data, self.platforms,
+            renumber=renumber, cookies_loader=load_cookies,
         )
         for iid in iids:
             data = self.download_list.item_data[iid]
-            self._executor.submit(self._download_one, iid, data, headers_by_platform.get(data.get('platform')))
+            self._batch.submit(self._download_one, iid, data, headers_by_platform.get(data.get('platform')))
         self.status_message.emit(
-            f'[*] {batch_label}已加入下载队列 {len(iids)} 个，最多同时下载 {self._max_workers} 个'
+            f'[*] {batch_label}已加入下载队列 {len(iids)} 个，最多同时下载 {self._batch.max_workers} 个'
         )
 
     def _set_download_buttons_enabled(self, enabled):
@@ -722,105 +484,53 @@ class DownloadTab(QWidget):
         self.clear_list_btn.setEnabled(enabled)
         self.retry_failed_btn.setEnabled(enabled)
 
-    def _settings_max_concurrent(self):
-        try:
-            value = int(self.settings_getter().get('max_concurrent', 2))
-        except (TypeError, ValueError):
-            value = 2
-        return max(1, min(value, 10))
-
     def _sync_executor_workers(self):
-        max_workers = self._settings_max_concurrent()
-        if max_workers == self._max_workers:
-            return
-
-        old_executor = self._executor
-        self._max_workers = max_workers
-        self._executor = ThreadPoolExecutor(max_workers=self._max_workers)
-        old_executor.shutdown(wait=False, cancel_futures=False)
+        self._batch.sync_workers(self.settings_getter())
 
     def _download_one(self, iid, data, headers):
-        title_trunc = data['title'][:30]
-        self.download_started.emit(iid)
-        progress_cb = make_throttled_progress_cb(
-            lambda downloaded, total: self.download_progress.emit(iid, downloaded, total, title_trunc)
+        run_single_download_task(
+            iid,
+            data,
+            headers,
+            self.platforms,
+            default_quality=self._selected_quality_preference(),
+            download_video_fn=download_video,
+            on_started=self.download_started.emit,
+            on_progress=self.download_progress.emit,
+            on_done=self.download_done.emit,
+            on_failed=self.download_failed.emit,
+            download_success_callback=self.download_success_callback,
+            cookies_loader=load_cookies,
         )
-        try:
-            platform = self.platforms.get(data['platform'])
-            cookies = load_cookies(platform.name) if platform else {}
-            if not headers and platform:
-                headers = platform.build_download_headers(cookies or {})
-
-            execute_media_download(
-                data,
-                platform,
-                cookies or {},
-                headers or {},
-                progress_cb,
-                default_quality=self._selected_quality_preference(),
-                download_video_fn=download_video,
-            )
-            if is_video_download(data) and self.download_success_callback is not None:
-                try:
-                    self.download_success_callback()
-                except Exception:
-                    # 统计写入异常不能把已成功保存的视频改成下载失败。
-                    logging.getLogger(__name__).warning('视频下载已完成，但本机统计记录暂未保存')
-            self.download_done.emit(iid, title_trunc, data['filepath'])
-        except Exception as exc:
-            self.download_failed.emit(iid, title_trunc, str(exc))
 
     def _on_dl_started(self, iid):
         self.download_list.update_status(iid, STATUS_DOWNLOADING)
 
     def _on_dl_progress(self, iid, downloaded, total, title_trunc):
-        self._dl_progress[iid] = {'down': downloaded, 'total': total}
-        item_pct = f'{int(downloaded * 100 / total)}%' if total else ''
+        item_pct = self._batch.record_progress(iid, downloaded, total)
         self.download_list.update_status(iid, STATUS_DOWNLOADING, item_pct)
 
     def _on_dl_done(self, iid, title_trunc, filepath):
         self.download_list.update_status(iid, STATUS_DONE, '100%')
-        self._done_count += 1
-        self._success_count += 1
-        if filepath:
-            self._download_success_paths.append(filepath)
-        download_dir = filepath if os.path.isdir(filepath) else os.path.dirname(filepath)
-        if download_dir and download_dir not in self._download_success_dirs:
-            self._download_success_dirs.append(download_dir)
         self.status_message.emit(f'[OK] 下载完成: {title_trunc}')
-
-        done = self._done_count
-        pct = int(done * 100 / self._total_count) if self._total_count else 100
-        if done >= self._total_count:
-            if self._download_batch_label == '失败重试':
-                status = f'失败重试完成 ({done} 个)'
-            else:
-                status = f'全部下载完成 ({done} 个)'
+        finished, pct, status = self._batch.record_done(filepath)
+        if finished:
             self._finish_download_batch(status)
         else:
-            self.progress_panel.set_progress(pct, f'完成 {done}/{self._total_count} 个')
+            self.progress_panel.set_progress(pct, status)
 
     def _on_dl_failed(self, iid, title_trunc, error):
         diagnosis = diagnose_download_error(error, title=title_trunc)
         self.download_list.update_status(iid, STATUS_FAILED)
         self.download_list.set_item_error(iid, diagnosis)
-        self._batch_failed_diagnoses.append(diagnosis)
-        self._done_count += 1
-        self._failed_count += 1
         self.status_message.emit(f'[!] 下载失败: {title_trunc}（{diagnosis.title}）')
         if error:
             self.status_message.emit(f'[!] 下载失败详情: {error}')
-
-        done = self._done_count
-        pct = int(done * 100 / self._total_count) if self._total_count else 100
-        if done >= self._total_count:
-            if self._download_batch_label == '失败重试':
-                status = f'失败重试完成 ({done} 个)'
-            else:
-                status = f'下载完成 ({done} 个)'
+        finished, pct, status = self._batch.record_failed(diagnosis)
+        if finished:
             self._finish_download_batch(status)
         else:
-            self.progress_panel.set_progress(pct, f'完成 {done}/{self._total_count} 个')
+            self.progress_panel.set_progress(pct, status)
 
     def _inspect_download_error(self, iid):
         data = self.download_list.item_data.get(iid) or {}
@@ -835,7 +545,7 @@ class DownloadTab(QWidget):
         finally:
             dialog.deleteLater()
         if action == ACTION_GO_LOGIN:
-            self._navigate_to('login')
+            self._navigate_to(self._login_navigation_target())
         elif action == ACTION_GO_SETTINGS:
             self._navigate_to('settings')
         elif action == ACTION_RETRY_DOWNLOAD:
@@ -850,11 +560,7 @@ class DownloadTab(QWidget):
         self._start_download_batch([iid], '失败重试', renumber=False)
 
     def _resolve_download_open_target(self):
-        return resolve_open_target(
-            self._download_success_dirs,
-            self._download_success_paths,
-            self._download_dir_from_settings(),
-        )
+        return self._batch.resolve_open_target(self._download_dir_from_settings())
 
     def _finish_download_batch(self, status_text):
         self._set_download_buttons_enabled(True)
@@ -889,8 +595,11 @@ class DownloadTab(QWidget):
 
     def _clear_download_list(self):
         self.download_list.clear_all()
-        self._dl_progress = {}
+        self._batch.clear_progress()
         self.progress_panel.set_progress(0, '就绪')
+
+    def shutdown(self):
+        self._batch.shutdown()
 
     def _open_folder(self, path):
         open_path_in_explorer(path)

@@ -133,3 +133,36 @@ class BasePlatform(ABC):
     ) -> CollectionInfo:
         """Fetch all downloadable videos in a collection/playlist in order."""
         raise NotImplementedError(f'{self.display_name} does not support collection parsing')
+
+    @property
+    def prefer_audio_stream_downloader(self) -> bool:
+        """Whether audio-mode downloads should use download_audio_stream by default."""
+        return False
+
+    @property
+    def queue_item_extra_keys(self) -> tuple:
+        """Extra metadata keys propagated from VideoInfo.extra into download queue items."""
+        return ('lazy_resolve', 'caption_text')
+
+    def extract_inputs(self, raw_text: str) -> List[str]:
+        """Extract deduplicated parseable URLs/tokens from user input text."""
+        from core.url_extractor import extract_urls
+
+        return extract_urls(raw_text)
+
+    def normalize_login_page_url(self, url: str) -> str:
+        """Optionally normalize a login page URL during browser QR login."""
+        return url
+
+    def inspect_login_recovery(self, url: str, page_text: str) -> Optional[str]:
+        """Return 'ticket_wait', 'reopen', or None for platform-specific login callbacks."""
+        return None
+
+    @property
+    def auto_shows_login_prompt(self) -> bool:
+        """Whether the login page auto-displays a QR/login dialog without clicking a button."""
+        return False
+
+    def has_login_prompt(self, page) -> bool:
+        """Return True if the page already displays a visible login/QR prompt."""
+        return False

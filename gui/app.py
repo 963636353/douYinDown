@@ -1,5 +1,5 @@
+import logging
 import threading
-from datetime import datetime
 
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QDesktopServices  # noqa: F401 - re-exported for test patch targets
@@ -14,7 +14,7 @@ from qfluentwidgets import (
     setFont,
 )
 
-from core.paths import ensure_runtime_dirs, runtime_path
+from core.logger import log_startup_summary, log_status_message
 from core.update_checker import fetch_update_info, has_new_version
 from gui.about_tab import AboutTab
 from gui.authorization_tab import AuthorizationTab
@@ -25,12 +25,11 @@ from gui.compact_style import (
     apply_compact_style,
     apply_compact_window_chrome,
 )
-from gui.bilibili_download_tab import BilibiliDownloadTab
 from gui.download_tab import DownloadTab
 from gui.login_tab import LoginTab
-from gui.platform_icons import BILIBILI_ICON, DOUYIN_ICON, XIAOHONGSHU_ICON
+from gui.platform_icons import DOUYIN_ICON
+from gui.platform_registry import PLATFORM_UI_REGISTRY, get_platform_ui_spec
 from gui.settings_tab import SettingsTab
-from gui.xiaohongshu_download_tab import XiaohongshuDownloadTab
 from gui.startup_dialogs import (
     AnnouncementDialog,
     UpdateCheckFailedDialog,
@@ -40,6 +39,7 @@ from gui.startup_dialogs import (
 
 _TITLE_BAR_HEIGHT = TITLE_BAR_HEIGHT
 _NAVIGATION_WIDTH = NAVIGATION_WIDTH
+_logger = logging.getLogger(__name__)
 
 
 class MainWindow(FluentWindow):
@@ -72,6 +72,11 @@ class MainWindow(FluentWindow):
         apply_compact_window_chrome(self)
         setFont(self.status_label, FONT_SIZE_CAPTION)
         self._sync_title_bar()
+        settings_tab = getattr(self, 'settings_tab', None)
+        log_startup_summary(
+            platforms=self.platforms,
+            config=settings_tab.get_config() if settings_tab is not None else None,
+        )
         QTimer.singleShot(500, self._start_update_check)
 
     def _configure_content_area(self):
@@ -116,88 +121,85 @@ class MainWindow(FluentWindow):
         )
 
     def _build_ui(self):
-        douyin_platform = next((p for p in self.platforms if p.name == 'douyin'), None)
-        if douyin_platform is None and self.platforms:
-            douyin_platform = self.platforms[0]
-        bilibili_platform = next((p for p in self.platforms if p.name == 'bilibili'), None)
-        xhs_platform = next((p for p in self.platforms if p.name == 'xiaohongshu'), None)
-
         self.settings_tab = SettingsTab(self, status_callback=self._status_log)
-        self.authorization_tab = AuthorizationTab(self)
+        self.authorization_tab = AuthorizationTab(self, status_callback=self._status_log)
         self.authorization_tab.hide()
         self.login_tab = LoginTab(
             self,
             platforms=self.platforms,
             status_callback=self._status_log,
         )
-        self.download_tab = DownloadTab(
-            self,
-            platforms=[douyin_platform] if douyin_platform is not None else [],
-            status_callback=self._status_log,
-            settings_getter=self.settings_tab.get_config,
-            authorization_check=self.authorization_tab.ensure_authorized,
-            download_success_callback=self.authorization_tab.record_video_download,
-            navigate_callback=self._navigate_to,
-            show_platform_selector=False,
-            switch_platform_callback=self._switch_platform_with_urls,
-        )
-        self.settings_tab.config_saved.connect(self.download_tab.apply_settings)
 
-        self.bilibili_download_tab = None
-        if bilibili_platform is not None:
-            self.bilibili_download_tab = BilibiliDownloadTab(
-                self,
-                platform=bilibili_platform,
-                status_callback=self._status_log,
-                settings_getter=self.settings_tab.get_config,
-                authorization_check=self.authorization_tab.ensure_authorized,
-                download_success_callback=self.authorization_tab.record_video_download,
-                navigate_callback=self._navigate_to,
-                switch_platform_callback=self._switch_platform_with_urls,
-                preview_mode=False,
-            )
-            self.settings_tab.config_saved.connect(self.bilibili_download_tab.apply_settings)
-            self.login_tab.login_status_changed.connect(
-                lambda name: self.bilibili_download_tab.refresh_login_badge()
-                if name == 'bilibili' else None
-            )
-            self.bilibili_download_tab.login_status_changed.connect(
-                lambda name: self.login_tab._refresh_status()
-                if self.login_tab.platform and self.login_tab.platform.name == name else None
-            )
+        self._platform_tabs = {}
+        for spec in PLATFORM_UI_REGISTRY.values():
+            setattr(self, spec.attr_name, None)
 
-        self.xiaohongshu_download_tab = None
-        if xhs_platform is not None:
-            self.xiaohongshu_download_tab = XiaohongshuDownloadTab(
-                self,
-                platform=xhs_platform,
-                status_callback=self._status_log,
-                settings_getter=self.settings_tab.get_config,
-                authorization_check=self.authorization_tab.ensure_authorized,
-                download_success_callback=self.authorization_tab.record_video_download,
-                navigate_callback=self._navigate_to,
-                switch_platform_callback=self._switch_platform_with_urls,
-                preview_mode=False,
-            )
-            self.settings_tab.config_saved.connect(self.xiaohongshu_download_tab.apply_settings)
-            self.login_tab.login_status_changed.connect(
-                lambda name: self.xiaohongshu_download_tab.refresh_login_badge()
-                if name == 'xiaohongshu' else None
-            )
+        self._init_platform_tabs()
 
         self.about_tab = AboutTab(self)
         self.authorization_tab.computer_uuid_changed.connect(self.about_tab.set_computer_uuid)
         if self.authorization_tab.computer_uuid:
             self.about_tab.set_computer_uuid(self.authorization_tab.computer_uuid)
 
-        self.addSubInterface(self.download_tab, DOUYIN_ICON, '抖音下载')
-        if self.bilibili_download_tab is not None:
-            self.addSubInterface(self.bilibili_download_tab, BILIBILI_ICON, 'B站下载')
-        if self.xiaohongshu_download_tab is not None:
-            self.addSubInterface(self.xiaohongshu_download_tab, XIAOHONGSHU_ICON, '小红书下载')
         self.addSubInterface(self.login_tab, FIF.FINGERPRINT, '账号登录')
         self.addSubInterface(self.settings_tab, FIF.SETTING, '设置')
         self.addSubInterface(self.about_tab, FIF.INFO, '说明')
+
+    def _init_platform_tabs(self):
+        common_kwargs = dict(
+            status_callback=self._status_log,
+            settings_getter=self.settings_tab.get_config,
+            authorization_check=self.authorization_tab.ensure_authorized,
+            download_success_callback=self.authorization_tab.record_video_download,
+            navigate_callback=self._navigate_to,
+            switch_platform_callback=self._switch_platform_with_urls,
+        )
+        if not self.platforms:
+            self.download_tab = DownloadTab(
+                self, platforms=[], show_platform_selector=False, **common_kwargs,
+            )
+            self.settings_tab.config_saved.connect(self.download_tab.apply_settings)
+            self._platform_tabs['douyin'] = (self.download_tab, '抖音')
+            self.addSubInterface(self.download_tab, DOUYIN_ICON, '抖音下载')
+            return
+
+        first_tab = None
+        for platform in self.platforms:
+            spec = get_platform_ui_spec(platform.name)
+            if spec is None:
+                tab = DownloadTab(
+                    self, platforms=[platform], show_platform_selector=False, **common_kwargs,
+                )
+                icon, nav_title = DOUYIN_ICON, f'{platform.display_name}下载'
+            elif spec.tab_cls is DownloadTab:
+                tab = DownloadTab(
+                    self, platforms=[platform], show_platform_selector=False, **common_kwargs,
+                )
+                icon, nav_title = spec.icon, spec.nav_title
+            else:
+                tab = spec.tab_cls(self, platform=platform, preview_mode=False, **common_kwargs)
+                icon, nav_title = spec.icon, spec.nav_title
+
+            if first_tab is None:
+                first_tab = tab
+            if spec is not None:
+                setattr(self, spec.attr_name, tab)
+            self._platform_tabs[platform.name] = (tab, platform.display_name)
+            self.settings_tab.config_saved.connect(tab.apply_settings)
+            if spec is not None and spec.has_login_badge:
+                self.login_tab.login_status_changed.connect(
+                    lambda changed, target=platform.name, widget=tab: widget.refresh_login_badge()
+                    if changed == target else None
+                )
+            if hasattr(tab, 'login_status_changed'):
+                tab.login_status_changed.connect(
+                    lambda changed: self.login_tab.refresh_status()
+                    if self.login_tab.platform and self.login_tab.platform.name == changed else None
+                )
+            self.addSubInterface(tab, icon, nav_title)
+
+        if self.download_tab is None:
+            self.download_tab = first_tab
 
     def _navigate_to(self, target):
         if target and target.startswith('login:'):
@@ -207,24 +209,18 @@ class MainWindow(FluentWindow):
             return
         targets = {
             'download': self.download_tab,
-            'douyin': self.download_tab,
-            'bilibili': self.bilibili_download_tab,
-            'xiaohongshu': self.xiaohongshu_download_tab,
             'login': self.login_tab,
             'settings': self.settings_tab,
             'about': self.about_tab,
         }
+        for pname, (tab, _label) in self._platform_tabs.items():
+            targets[pname] = tab
         widget = targets.get(target)
         if widget is not None:
             self.switchTo(widget)
 
     def _switch_platform_with_urls(self, target_platform, urls):
-        tab_map = {
-            'douyin': (self.download_tab, '抖音'),
-            'bilibili': (self.bilibili_download_tab, 'B站'),
-            'xiaohongshu': (self.xiaohongshu_download_tab, '小红书'),
-        }
-        target_widget, label = tab_map.get(target_platform, (self.download_tab, '抖音'))
+        target_widget, label = self._platform_tabs.get(target_platform, (self.download_tab, '抖音'))
         if target_widget is None:
             return
         self.switchTo(target_widget)
@@ -242,11 +238,7 @@ class MainWindow(FluentWindow):
         except Exception:
             pass
         try:
-            ensure_runtime_dirs()
-            timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            log_message = message.replace('\r', '').rstrip()
-            with open(runtime_path('logs', 'app.log'), 'a', encoding='utf-8') as log_file:
-                log_file.write(f'[{timestamp}] {log_message}\n')
+            log_status_message(message)
         except Exception:
             pass
 
@@ -261,6 +253,12 @@ class MainWindow(FluentWindow):
                 if not self._closing:
                     self.update_checked.emit(update_info)
             except Exception as exc:
+                _logger.error(
+                    '检查软件更新失败: exc_type=%s, detail=%s',
+                    type(exc).__name__,
+                    exc,
+                    exc_info=True,
+                )
                 if not self._closing:
                     self.update_check_failed.emit(str(exc))
 
@@ -309,6 +307,11 @@ class MainWindow(FluentWindow):
 
     def closeEvent(self, event):
         self._closing = True
+        seen = set()
+        for tab, _label in getattr(self, '_platform_tabs', {}).values():
+            if tab is not None and id(tab) not in seen and hasattr(tab, 'shutdown'):
+                seen.add(id(tab))
+                tab.shutdown()
         super().closeEvent(event)
 
     def resizeEvent(self, event):

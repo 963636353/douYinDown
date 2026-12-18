@@ -64,6 +64,26 @@ def format_expiry(value):
         return str(value)
 
 
+def decode_qrcode_pixmap(encoded: str, size: int = 240) -> QPixmap:
+    """Decode a base64 (optional data-URI) QR code image into a scaled QPixmap."""
+    try:
+        raw = base64.b64decode(encoded.split(",", 1)[-1], validate=True)
+        pix = QPixmap()
+        if not pix.loadFromData(raw):
+            raise ValueError("无效图片")
+        return pix.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    except (ValueError, TypeError) as exc:
+        raise PaymentError("订单已创建，但二维码图片无法显示。请核实订单后再重试。") from exc
+
+
+def stop_polling_thread(thread) -> None:
+    """Safely stop a PayThread without abandoning in-flight HTTP requests."""
+    if thread is not None:
+        thread.stop()
+        wait_for_thread(thread)
+        thread.deleteLater()
+
+
 def format_plan_name(plan):
     name = plan.get("name")
     if isinstance(name, str) and name.strip():
@@ -215,23 +235,16 @@ class BuyDialog(MessageBoxBase):
 
     def _show_qrcode(self, encoded):
         try:
-            raw = base64.b64decode(encoded.split(",", 1)[-1], validate=True)
-            pix = QPixmap()
-            if not pix.loadFromData(raw):
-                raise ValueError("无效图片")
-            self.qr_label.setPixmap(pix.scaled(240, 240, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        except (ValueError, TypeError) as exc:
+            self.qr_label.setPixmap(decode_qrcode_pixmap(encoded, size=240))
+        except PaymentError:
             self.qr_label.clear()
-            raise PaymentError("订单已创建，但二维码图片无法显示。请核实订单后再重试。") from exc
+            raise
 
-    def _stop_thread(self):
+    def stop_polling(self):
         thread, self.pay_thread = self.pay_thread, None
-        if thread is not None:
-            thread.stop()
-            # 不能像原代码那样等 1 秒后丢弃仍在网络请求中的 QThread。
-            # Event 可立即中止轮询间隔；在途请求需等它返回或触发请求超时。
-            wait_for_thread(thread)
-            thread.deleteLater()
+        stop_polling_thread(thread)
+
+    _stop_thread = stop_polling
 
     def _on_network_issue(self, message):
         if self.sender() is self.pay_thread:

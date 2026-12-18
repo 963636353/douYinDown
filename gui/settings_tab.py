@@ -1,4 +1,3 @@
-import json
 import os
 
 from PyQt5.QtCore import Qt, pyqtSignal
@@ -15,7 +14,12 @@ from qfluentwidgets import (
     SpinBox,
 )
 
-from core.paths import runtime_path
+from core.config_manager import (
+    CONFIG_PATH,
+    DEFAULT_CONFIG,
+    load_config,
+    save_config,
+)
 from gui.compact_style import (
     CARD_MARGINS,
     CARD_SPACING,
@@ -23,17 +27,6 @@ from gui.compact_style import (
     PAGE_SPACING,
     apply_compact_style,
 )
-
-
-CONFIG_PATH = runtime_path('config.json')
-
-DEFAULT_CONFIG = {
-    'download_dir': '',
-    'proxy_enabled': False,
-    'proxy_url': '',
-    'max_concurrent': 2,
-    'open_folder_after': False,
-}
 
 
 class SettingsTab(QWidget):
@@ -130,15 +123,7 @@ class SettingsTab(QWidget):
             self.dir_edit.setText(path)
 
     def _load_config(self):
-        try:
-            with open(CONFIG_PATH, encoding='utf-8') as file:
-                loaded = json.load(file)
-                if isinstance(loaded, dict):
-                    self.config.update(
-                        {k: v for k, v in loaded.items() if k in DEFAULT_CONFIG}
-                    )
-        except (FileNotFoundError, json.JSONDecodeError):
-            pass
+        self.config = load_config(CONFIG_PATH)
 
     def _save_config(self):
         new_config = {
@@ -149,9 +134,7 @@ class SettingsTab(QWidget):
             'open_folder_after': self.open_check.isChecked(),
         }
         try:
-            with open(CONFIG_PATH, 'w', encoding='utf-8') as file:
-                json.dump(new_config, file, ensure_ascii=False, indent=2)
-            self.config = new_config
+            self.config = save_config(new_config, CONFIG_PATH)
             self.config_saved.emit(dict(self.config))
             self.status_message.emit('[OK] 设置已保存')
             self._show_message('设置', '设置已保存')

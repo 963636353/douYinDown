@@ -1,10 +1,12 @@
 from contextlib import suppress
+import logging
 from time import monotonic
 from typing import Callable, Optional
-from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 from core.base_platform import BasePlatform
 from core.cookie_manager import save_cookies
+
+logger = logging.getLogger(__name__)
 
 try:
     from playwright.sync_api import Error as PlaywrightError, sync_playwright
@@ -75,10 +77,21 @@ def _login_in_browser(browser, platform, status, on_scan_ready):
         return cookies
 
     status(f'[*] 正在打开{platform.display_name}登录页…')
-    _open_login_page(page, home_url, status, on_scan_ready)
     custom_login_check = getattr(platform, 'is_browser_logged_in', None)
-    initial_cookies = (
-        {c['name']: c['value'] for c in get_cookies()} if callable(custom_login_check) else {}
+    initial_cookies = {}
+
+    def capture_initial_cookies():
+        if callable(custom_login_check):
+            initial_cookies.clear()
+            initial_cookies.update({c['name']: c['value'] for c in get_cookies()})
+
+    _open_login_page(
+        page,
+        home_url,
+        status,
+        on_scan_ready,
+        platform=platform,
+        before_click=capture_initial_cookies,
     )
 
     deadline = monotonic() + _SCAN_TIMEOUT_SECONDS
@@ -99,26 +112,35 @@ def _login_in_browser(browser, platform, status, on_scan_ready):
                 page.wait_for_timeout(400)
                 cookies = get_cookies()
             save_cookies(cookies, platform.name)
+            cookie_dict = {cookie['name']: cookie['value'] for cookie in cookies}
+            matched = [k for k in platform.session_cookie_names if cookie_dict.get(k)]
+            logger.info(
+                '浏览器扫码登录成功: platform=%s, cookie_count=%d, matched_session=%s',
+                platform.name,
+                len(cookie_dict),
+                matched,
+            )
             status('[OK] 登录信息已保存')
-            return {cookie['name']: cookie['value'] for cookie in cookies}
+            return cookie_dict
 
         page_url = page.url
-        current_url = _normalize_platform_url(page_url)
+        normalize_fn = getattr(platform, 'normalize_login_page_url', None)
+        current_url = normalize_fn(page_url) if callable(normalize_fn) else page_url
         if current_url != page_url:
             page.goto(current_url, wait_until='domcontentloaded')
             continue
 
-        if current_url != recovered_url:
-            # Give the SSO callback time to set cookies before leaving the page.
-            has_ticket = _sso_callback_has_ticket(current_url)
-            if has_ticket or _is_missing_param_error(current_url, _playwright_page_text(page)):
+        inspect_recovery = getattr(platform, 'inspect_login_recovery', None)
+        if current_url != recovered_url and callable(inspect_recovery):
+            recovery = inspect_recovery(current_url, _playwright_page_text(page))
+            if recovery in ('ticket_wait', 'reopen'):
                 recovered_url = current_url
                 for _ in range(15):
                     page.wait_for_timeout(200)
                     if _find_session_cookie(get_cookies(), platform.session_cookie_names):
                         break
                 else:
-                    if has_ticket:
+                    if recovery == 'ticket_wait':
                         page.goto(home_url, wait_until='domcontentloaded')
                     else:
                         status('[*] 登录回调缺少参数，正在重新打开登录入口…')
@@ -131,10 +153,29 @@ def _login_in_browser(browser, platform, status, on_scan_ready):
     return None
 
 
-def _open_login_page(page, home_url, status, on_scan_ready):
+def _open_login_page(page, home_url, status, on_scan_ready, *, platform=None, before_click=None):
     page.goto(home_url, wait_until='domcontentloaded')
+    if callable(before_click):
+        before_click()
+
+    auto_prompt = bool(getattr(platform, 'auto_shows_login_prompt', False)) if platform is not None else False
+    has_prompt_fn = getattr(platform, 'has_login_prompt', None) if auto_prompt else None
+    if callable(has_prompt_fn):
+        for _ in range(8):
+            with suppress(Exception):
+                if has_prompt_fn(page):
+                    prompt = '请在浏览器中扫码'
+                    status(f'[*] {prompt}')
+                    if on_scan_ready:
+                        on_scan_ready(prompt)
+                    return
+            page.wait_for_timeout(250)
+        click_timeout = 2_000
+    else:
+        click_timeout = 8_000
+
     try:
-        page.get_by_text('登录', exact=True).filter(visible=True).first.click(timeout=8_000)
+        page.get_by_text('登录', exact=True).filter(visible=True).first.click(timeout=click_timeout)
     except PlaywrightTimeoutError:
         prompt = '请在浏览器中点击登录后扫码'
     else:
@@ -142,39 +183,6 @@ def _open_login_page(page, home_url, status, on_scan_ready):
     status(f'[*] {prompt}')
     if on_scan_ready:
         on_scan_ready(prompt)
-
-
-def _normalize_platform_url(url: str) -> str:
-    parts = urlsplit(url)
-    if not parts.scheme or not parts.netloc:
-        return url
-
-    path = parts.path
-    while '//' in path:
-        path = path.replace('//', '/')
-    return urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
-
-
-def _is_sso_callback_url(url: str) -> bool:
-    return 'passport/sso/login/callback' in url
-
-
-def _sso_callback_has_ticket(url: str) -> bool:
-    if not _is_sso_callback_url(url):
-        return False
-    tickets = parse_qs(urlsplit(url).query, keep_blank_values=True).get('ticket', [])
-    return any(ticket.strip() for ticket in tickets)
-
-
-def _is_missing_param_error(url: str, page_text: str) -> bool:
-    compact_text = page_text.replace(' ', '')
-    return (
-        _is_sso_callback_url(url)
-        or 'error_code=3' in url
-        or '"error_code":3' in compact_text
-        or "'error_code':3" in compact_text
-        or '缺少参数' in page_text
-    )
 
 
 def _playwright_page_text(page) -> str:

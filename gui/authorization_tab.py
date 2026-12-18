@@ -1,7 +1,10 @@
+import logging
+
 from PyQt5.QtCore import QTimer, pyqtSignal, pyqtSlot
 from PyQt5.QtWidgets import QApplication, QDialog, QWidget
 from qfluentwidgets import BodyLabel
 
+from core.logger import log_device_identity
 from core.payment_config import client_data_dir, credentials_path, legacy_credentials_path, load_payment_config, service_key
 from payment_kit import PaymentAPI, PaymentError
 from payment_kit.computer import ComputerIdentity
@@ -17,9 +20,10 @@ class AuthorizationTab(QWidget):
 
     computer_uuid_changed = pyqtSignal(str)
 
-    def __init__(self, parent):
+    def __init__(self, parent, status_callback=None):
         super().__init__(parent)
         self.setObjectName("authorizationInterface")
+        self._status_callback = status_callback
         self.controller = None
         self.computer_uuid = ''
         self.computer_uuid_changed.connect(self._remember_computer_uuid)
@@ -54,7 +58,10 @@ class AuthorizationTab(QWidget):
 
     @pyqtSlot(str)
     def _remember_computer_uuid(self, computer_uuid):
+        prev = self.computer_uuid
         self.computer_uuid = computer_uuid
+        if computer_uuid and computer_uuid != prev:
+            log_device_identity(computer_uuid)
 
     def _initialize_client(self):
         if not self._config:
@@ -72,14 +79,21 @@ class AuthorizationTab(QWidget):
             self._reporter = reporter
             reporter.start()
         except (ValueError, OSError, TypeError, PaymentError) as exc:
+            logging.getLogger(__name__).error(
+                '授权客户端初始化失败: api_base=%s, computer_uuid=%s, exc_type=%s, detail=%s',
+                getattr(self._config, 'api_base', ''),
+                self.computer_uuid,
+                type(exc).__name__,
+                exc,
+                exc_info=True,
+            )
             if not self.computer_uuid:
                 self.computer_uuid_changed.emit('')
             self._configuration_error = str(exc)
             message = str(exc) if isinstance(exc, (PaymentError, ValueError)) else "本机身份读取异常，请联系客服"
             self.label_license_status.setText("授权状态：" + message)
-            log_status = getattr(self.window(), "_status_log", None)
-            if callable(log_status):
-                log_status("[!] 使用状态初始化失败：" + message)
+            if callable(self._status_callback):
+                self._status_callback("[!] 使用状态初始化失败：" + message)
             return False
         finally:
             self._set_busy(False)
@@ -154,6 +168,6 @@ class AuthorizationTab(QWidget):
                     and self.controller.latest_license.get("isPaid") is True
                     and not self.controller.latest_license.get("error"))
         finally:
-            dialog._stop_thread()
+            dialog.stop_polling()
             self._authorization_dialog = None
             dialog.deleteLater()

@@ -1,3 +1,4 @@
+import logging
 import threading
 
 from PyQt5.QtCore import Qt, QUrl, pyqtSignal
@@ -16,7 +17,6 @@ from qfluentwidgets import (
 
 from core.browser_login import perform_browser_login
 from core.cookie_manager import clear_cookies, load_cookies
-from gui.bilibili_qr_dialog import BilibiliQrLoginDialog
 from gui.compact_style import (
     CARD_MARGINS,
     CARD_SPACING,
@@ -24,6 +24,7 @@ from gui.compact_style import (
     PAGE_SPACING,
     apply_compact_style,
 )
+from gui.platform_registry import get_platform_ui_spec
 
 
 class LoginTab(QWidget):
@@ -133,40 +134,30 @@ class LoginTab(QWidget):
         self._sync_platform_ui()
         self._refresh_status()
 
-    def _is_bilibili(self) -> bool:
-        return bool(self.platform and self.platform.name == 'bilibili')
+    def _current_ui_spec(self):
+        return get_platform_ui_spec(self.platform.name) if self.platform else None
 
     def _sync_platform_ui(self):
         self.cookie_path_value.setText(self._cookie_path())
-        if self._is_bilibili():
+        spec = self._current_ui_spec()
+        if spec and spec.in_app_qr_dialog_cls is not None:
             self.login_btn.setIcon(FIF.QRCODE)
             self.login_btn.setText('软件内扫码登录')
-            self.hint_text.setText(
-                '1. 点击“软件内扫码登录”按钮，软件内将直接弹出 B 站登录二维码\n'
-                '2. 使用手机「哔哩哔哩」App 扫描二维码并在手机上确认登录\n'
-                '3. 无需打开外部浏览器，登录成功后 Cookie 将自动保存\n'
-                '4. 登录后可解析下载 1080P / 4K 高清视频、多P分集、合集、UP主主页及番剧'
-            )
+            self.hint_text.setText(spec.login_hint)
             self.chrome_download_btn.hide()
-        else:
-            platform_name = self.platform.display_name if self.platform else '平台'
-            self.login_btn.setIcon(FIF.FINGERPRINT)
-            self.login_btn.setText('浏览器扫码登录')
-            if self.platform and self.platform.name == 'xiaohongshu':
-                self.hint_text.setText(
-                    '1. 点击“浏览器扫码登录”按钮\n'
-                    '2. 软件会用本机 Edge 或 Chrome 打开小红书网页版\n'
-                    '3. 使用手机「小红书」App 扫描二维码并确认登录\n'
-                    '4. 登录成功后 Cookie 将自动保存，窗口自动关闭；登录后可解析笔记与博主主页全部作品'
-                )
-            else:
-                self.hint_text.setText(
-                    '1. 点击“浏览器扫码登录”按钮\n'
-                    f'2. 软件会用本机 Edge 或 Chrome 打开{platform_name}登录页\n'
-                    f'3. 使用{platform_name} App 扫描二维码\n'
-                    '4. 登录成功后 Cookie 将自动保存，窗口自动关闭'
-                )
-            self.chrome_download_btn.show()
+            return
+
+        platform_name = self.platform.display_name if self.platform else '平台'
+        self.login_btn.setIcon(FIF.FINGERPRINT)
+        self.login_btn.setText('浏览器扫码登录')
+        default_hint = (
+            '1. 点击“浏览器扫码登录”按钮\n'
+            f'2. 软件会用本机 Edge 或 Chrome 打开{platform_name}登录页\n'
+            f'3. 使用{platform_name} App 扫描二维码\n'
+            '4. 登录成功后 Cookie 将自动保存，窗口自动关闭'
+        )
+        self.hint_text.setText(spec.login_hint if spec else default_hint)
+        self.chrome_download_btn.show()
 
     def _cookie_path(self):
         if not self.platform:
@@ -180,7 +171,7 @@ class LoginTab(QWidget):
     def _show_scan_status(self, prompt):
         self._set_status(prompt, '#005FB8')
 
-    def _refresh_status(self):
+    def refresh_status(self):
         if not self.platform:
             self._cookies = None
             self._set_status('无可用平台', '#C42B1C')
@@ -201,6 +192,8 @@ class LoginTab(QWidget):
                 f'[!] {self.platform.display_name}登录 Cookie 缺失或已过期，请重新扫码登录'
             )
 
+    _refresh_status = refresh_status
+
     def _open_chrome_download(self):
         url = 'https://www.google.cn/chrome/index.html'
         if QDesktopServices.openUrl(QUrl(url)):
@@ -214,17 +207,18 @@ class LoginTab(QWidget):
             self._show_message('错误', '没有可用的平台')
             return
 
-        if self._is_bilibili():
-            dialog = BilibiliQrLoginDialog(self.window(), preview_mode=False)
+        spec = self._current_ui_spec()
+        if spec and spec.in_app_qr_dialog_cls is not None:
+            dialog = spec.in_app_qr_dialog_cls(self.window(), preview_mode=False)
             try:
                 accepted = bool(dialog.exec())
             finally:
                 dialog.deleteLater()
-            self._refresh_status()
+            self.refresh_status()
             self.login_status_changed.emit(self.platform.name)
             if accepted and self._cookies:
-                self.status_message.emit('[OK] B站登录成功，登录信息已保存')
-                self._show_message('登录成功', 'B站登录信息已保存，可以开始解析下载视频。')
+                self.status_message.emit(f'[OK] {self.platform.display_name}登录成功，登录信息已保存')
+                self._show_message('登录成功', f'{self.platform.display_name}登录信息已保存，可以开始解析下载视频。')
             return
 
         self.login_btn.setEnabled(False)
@@ -244,6 +238,13 @@ class LoginTab(QWidget):
             try:
                 result = perform_browser_login(self.platform, _emit_status, on_scan_ready=self.scan_ready.emit)
             except Exception as exc:
+                logging.getLogger(__name__).error(
+                    '浏览器扫码登录线程异常: platform=%s, exc_type=%s, detail=%s',
+                    getattr(self.platform, 'name', ''),
+                    type(exc).__name__,
+                    exc,
+                    exc_info=True,
+                )
                 result = None
                 _emit_status(f'[!] 登录线程异常: {exc}')
             self.login_done.emit((result, last_message['text']))
@@ -270,6 +271,11 @@ class LoginTab(QWidget):
             self._set_status('登录失败', '#C42B1C')
             self.status_message.emit('[!] 登录失败')
             detail = last_message or '浏览器未能启动或未取得登录 Cookie'
+            logging.getLogger(__name__).warning(
+                '平台登录未完成: platform=%s, detail=%s',
+                getattr(self.platform, 'name', ''),
+                detail,
+            )
             self._show_message(
                 '登录失败',
                 f'{detail}\n\n详细日志见 logs/app.log。',
